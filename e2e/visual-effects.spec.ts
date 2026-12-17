@@ -11,6 +11,7 @@ import { expectNoHorizontalScroll, expectNoWrap, expectWithin } from './layout'
 import { chooseEffect, openEffectMenu } from './timelineRowMenu'
 import { ADD_SLATE, chooseFromAddMenu } from './timelineMenu'
 import { confirmDisableIfAsked } from './pluginConfirm'
+import { enlargePreview } from './previewView'
 
 /**
  * The Visual effects plugin's two picture effects (#862, step 3a): Vignette
@@ -1384,6 +1385,11 @@ test.describe("Old film's scratches and dust (#870)", () => {
       { id: 'o1', entryId, type: 'old-film', start: 0, end: 4, params: { amount: 100 } },
     ])
     await openProject(page, project, grey, '0:04')
+    // Read on a large stage, as the tracking band below is (#1103). On the
+    // default panels' smaller preview, Firefox read step 25's scratch at
+    // 0.7359 10.07 apart, preview against saved frame, on all three
+    // attempts (the bound is 10).
+    await enlargePreview(page)
 
     // The first two steps from 1 s on with a scratch and at least two dark specks.
     const chosen: { step: number; damage: Damage }[] = []
@@ -2104,6 +2110,12 @@ test.describe("VHS's tracking band (#870)", () => {
   }, testInfo) => {
     test.setTimeout(180_000)
     await openTrackingProject(page, 128)
+    // The preview is read with the panels giving it the window (#1103). At
+    // the default panel sizes, the preview's step-40 screenshot measured
+    // −1.77 against the quiet bound of 1.5 (−0.02 enlarged; the saved frame
+    // read 0.07 either way). The band is what this test measures, so it is
+    // read on a large stage.
+    await enlargePreview(page)
     const measured: { step: number; band: TrackingBand; preview: TrackingMeasure; saved: TrackingMeasure }[] = []
     for (const step of [26, 31]) {
       await seekToTrackingStep(page, step)
