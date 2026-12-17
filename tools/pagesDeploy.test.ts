@@ -1,10 +1,14 @@
+import { readFileSync } from 'node:fs'
 import { describe, expect, it } from 'vitest'
 import {
   COMMENT_MARKER,
   PREVIEW_LABEL,
+  RELAY_WORKFLOW,
+  RELAY_WORKFLOW_PATH,
   previewBase,
   previewComment,
   previewUrl,
+  relayEvent,
   removedPreview,
   shouldDeploy,
 } from './pagesDeploy.ts'
@@ -103,6 +107,63 @@ describe('removedPreview', () => {
     expect(removedPreview({ kind: 'pull', action: 'labeled', label: PREVIEW_LABEL, pull: labelled(7) })).toBeNull()
     expect(removedPreview({ kind: 'pull', action: 'closed', label: null, pull: pull(7) })).toBeNull()
     expect(removedPreview(ci())).toBeNull()
+  })
+})
+
+describe('relayEvent', () => {
+  // The titles `preview-events.yml`'s run-name renders (#1094): its format
+  // is 'Preview events: #{0} {1} {2}', with the label empty on a close.
+  const repo = 'pcowhill/claude-agile-team-demo'
+  const relay = (displayTitle: string, headRepo: string | null = repo) => relayEvent({ displayTitle, headRepo }, repo)
+
+  it('names the relay workflow as its file does, and deploy.yml listens for it', () => {
+    const relayFile = readFileSync(RELAY_WORKFLOW_PATH, 'utf8')
+    expect(relayFile).toMatch(new RegExp(`^name: ${RELAY_WORKFLOW}$`, 'm'))
+    expect(relayFile).toContain("format('Preview events: #{0} {1} {2}'")
+    const deployFile = readFileSync('.github/workflows/deploy.yml', 'utf8')
+    expect(deployFile).toMatch(new RegExp(`workflows: \\[CI, ${RELAY_WORKFLOW}\\]`))
+  })
+
+  it('reads the PR, the action and the label from the relay run title', () => {
+    expect(relay(`Preview events: #1093 labeled ${PREVIEW_LABEL}`)).toEqual({
+      pr: 1093,
+      action: 'labeled',
+      label: PREVIEW_LABEL,
+    })
+    expect(relay(`Preview events: #7 unlabeled ${PREVIEW_LABEL}`)).toEqual({
+      pr: 7,
+      action: 'unlabeled',
+      label: PREVIEW_LABEL,
+    })
+    expect(relay('Preview events: #7 labeled good first issue')).toEqual({
+      pr: 7,
+      action: 'labeled',
+      label: 'good first issue',
+    })
+  })
+
+  it('reads a close, whose title ends in the empty label', () => {
+    expect(relay('Preview events: #7 closed ')).toEqual({ pr: 7, action: 'closed', label: null })
+    expect(relay('Preview events: #7 closed')).toEqual({ pr: 7, action: 'closed', label: null })
+  })
+
+  it("ignores a relay run from a fork, whatever its title says: a fork's PR runs the fork's own relay", () => {
+    expect(relay(`Preview events: #7 unlabeled ${PREVIEW_LABEL}`, 'someone/fork')).toHaveProperty('ignored')
+    expect(relay(`Preview events: #7 unlabeled ${PREVIEW_LABEL}`, null)).toHaveProperty('ignored')
+  })
+
+  it('ignores a title that is not a relayed PR event', () => {
+    for (const title of ['Fix the thing', 'Preview events: #7 opened ', 'Preview events: #x closed ', '']) {
+      expect(relay(title)).toHaveProperty('ignored')
+    }
+  })
+
+  it('feeds shouldDeploy the same decision the PR event itself would have', () => {
+    const event = relay(`Preview events: #7 unlabeled ${PREVIEW_LABEL}`)
+    if ('ignored' in event) throw new Error(event.ignored)
+    const trigger: Trigger = { kind: 'pull', action: event.action, label: event.label, pull: pull(7) }
+    expect(shouldDeploy(trigger, []).deploy).toBe(true)
+    expect(removedPreview(trigger)).toBe(7)
   })
 })
 
