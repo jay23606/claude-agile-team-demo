@@ -1,6 +1,7 @@
 import { Fragment, useEffect, useId, useRef, useState, useSyncExternalStore } from 'react'
 import type { CSSProperties, KeyboardEvent, MouseEvent, ReactNode } from 'react'
 import type { Selection } from '../lib/selection'
+import { textName } from '../lib/trackLayout'
 import type {
   AudioTrack,
   ColorAdjustments,
@@ -3980,9 +3981,9 @@ export function Timeline({
         : []
     // Properties (#1140): the explicit request to see the element in the
     // Inspector, opening it if it is closed. With the identity items, since
-    // it is about the element as a whole. Only where the Inspector shows the
-    // kind, which in #1140's first part is a sequence entry.
-    if (onOpenProperties !== undefined && kind === 'entry') {
+    // it is about the element as a whole. Every kind has it: the Inspector
+    // shows all five.
+    if (onOpenProperties !== undefined) {
       identity.push({
         kind: 'action',
         label: 'Properties',
@@ -4584,6 +4585,1268 @@ export function Timeline({
                   </>
   )
 
+  /**
+   * An audio track's settings (#1140): the body of its row in the list once
+   * expanded, and what the Inspector shows for it, as `entryBody` is for
+   * a sequence entry. Moved here verbatim from the row.
+   */
+  const audioTrackBody = (track: AudioTrack, position: string) => {
+    const trimmedLength = effectiveDuration(track)
+    return (
+                    <>
+                  {inspectorGroup('audio-track', 'Timing', <div className="audio-track-controls">
+                    <span>Starts at</span>
+                    <SecondsField
+                      label={`Start time of ${position} in seconds`}
+                      value={track.offset}
+                      // Not laneSpan: a track may start past the video
+                      // sequence's end (silent tail, #102) even though its
+                      // bar renders empty there (#180). Same free bound as
+                      // overlay and text start times.
+                      max={86400}
+                      onCommit={(offset) => onRetimeAudioTrack(track.id, offset)}
+                      unit="s"
+                    />
+                    <span>In</span>
+                    <SecondsField
+                      label={`Trim in point of ${position} in seconds`}
+                      value={track.inPoint}
+                      max={track.duration}
+                      onCommit={(inPoint) => onTrimAudioTrack(track.id, inPoint, track.outPoint)}
+                      unit="s"
+                    />
+                    <span>Out</span>
+                    <SecondsField
+                      label={`Trim out point of ${position} in seconds`}
+                      value={track.outPoint}
+                      max={track.duration}
+                      onCommit={(outPoint) => onTrimAudioTrack(track.id, track.inPoint, outPoint)}
+                      unit="s"
+                    />
+                    {/* Trim… Cut… Split… (#828) wrap as one group: the row
+                        is a wrapping line, and at 360px a third button
+                        left Split… alone on the next line. */}
+                    <span className="timeline-trim-group">
+                      {/* The Trim window (#711), as a sequence entry has it
+                          (#707): with no picture, its strip is the waveform
+                          alone and Play trim plays the sound. A track has no
+                          zooms, speed segments or transitions, so there are
+                          no effects to mark. */}
+                      <button
+                        type="button"
+                        className="timeline-trim-open"
+                        aria-label={`Trim ${position} in the Trim window`}
+                        aria-haspopup="dialog"
+                        title="Trim in a window: listen to the track and drag In and Out on its waveform"
+                        onClick={() => setTrimmingId(track.id)}
+                      >
+                        Trim…
+                      </button>
+                      {trimmingId === track.id && (
+                        <TrimDialog
+                          entry={track}
+                          audioOnly
+                          position={position}
+                          stepSeconds={stepSeconds}
+                          largeStepSeconds={largeStepSeconds}
+                          onOpen={onPausePreview}
+                          onApply={(inPoint, outPoint) => {
+                            setTrimmingId(null)
+                            onTrimAudioTrack(track.id, inPoint, outPoint)
+                          }}
+                          onClose={() => setTrimmingId(null)}
+                          effectsFor={(range) => audioTrackTrimEffectsPreview(timeline, track.id, range)}
+                        />
+                      )}
+                      {/* Cut… (#828): the Cut window with no picture, as
+                          Split… has for a track (#826). Apply removes the
+                          part between the clamps and the later part closes
+                          up; nothing else moves. Between Trim… and Split…,
+                          in the order the customer named. */}
+                      {onCutElement !== undefined && (
+                        <button
+                          type="button"
+                          className="timeline-trim-open"
+                          aria-label={`Cut a part out of ${position} in the Cut window`}
+                          aria-haspopup="dialog"
+                          title="Cut in a window: mark a part of the track on its waveform and remove it, the rest closing up"
+                          onClick={() => setCuttingId(track.id)}
+                        >
+                          Cut…
+                        </button>
+                      )}
+                      {onCutElement !== undefined && cuttingId === track.id && (
+                        <CutDialog
+                          entry={track}
+                          audioOnly
+                          position={position}
+                          stepSeconds={stepSeconds}
+                          largeStepSeconds={largeStepSeconds}
+                          onOpen={onPausePreview}
+                          onApply={(clamps) => {
+                            setCuttingId(null)
+                            onCutElement('audio-track', track.id, clamps.from, clamps.to)
+                          }}
+                          onClose={() => setCuttingId(null)}
+                        />
+                      )}
+                      {/* Split… (#826): the Split window with no picture, as
+                          Trim… has for a track (#711); Apply makes two
+                          tracks that play exactly as this one did. */}
+                      {onSplitElement !== undefined && (
+                        <button
+                          type="button"
+                          className="timeline-trim-open"
+                          aria-label={`Split ${position} in the Split window`}
+                          aria-haspopup="dialog"
+                          title="Split in a window: pick the moment on the track's waveform and split it into two there"
+                          onClick={() => setSplittingId(track.id)}
+                        >
+                          Split…
+                        </button>
+                      )}
+                      {onSplitElement !== undefined && splittingId === track.id && (
+                        <SplitDialog
+                          entry={track}
+                          audioOnly
+                          position={position}
+                          stepSeconds={stepSeconds}
+                          largeStepSeconds={largeStepSeconds}
+                          onOpen={onPausePreview}
+                          onApply={(atSourceTime) => {
+                            setSplittingId(null)
+                            onSplitElement('audio-track', track.id, atSourceTime)
+                          }}
+                          onClose={() => setSplittingId(null)}
+                        />
+                      )}
+                    </span>
+                    <span className="timeline-entry-effective">
+                      plays {summaryTime(trimmedLength)} of {summaryTime(track.duration)}
+                    </span>
+                  </div>)}
+                  {inspectorGroup('audio-track', 'Audio', <div className="audio-track-gain">
+                    <span>Volume</span>
+                    <SecondsField
+                      label={`Volume of ${position} (0 to ${MAX_VOLUME})`}
+                      value={track.volume ?? 1}
+                      max={MAX_VOLUME}
+                      mark={1}
+                      step={0.05}
+                      slider
+                      onCommit={(volume) => onSetAudioTrackVolume(track.id, volume)}
+                    />
+                    <LabelledField text="Fade in">
+                      <SecondsField
+                        label={`Fade-in of ${position} in seconds`}
+                        value={track.fadeIn ?? 0}
+                        max={trimmedLength}
+                        slider
+                        onCommit={(fadeIn) =>
+                          onSetAudioTrackFades(track.id, fadeIn, track.fadeOut ?? 0)
+                        }
+                        unit="s"
+                      />
+                    </LabelledField>
+                    <LabelledField text="out">
+                      <SecondsField
+                        label={`Fade-out of ${position} in seconds`}
+                        value={track.fadeOut ?? 0}
+                        max={trimmedLength}
+                        slider
+                        onCommit={(fadeOut) =>
+                          onSetAudioTrackFades(track.id, track.fadeIn ?? 0, fadeOut)
+                        }
+                        unit="s"
+                      />
+                    </LabelledField>
+                    {/* Auto-ducking (#241): while this track plays, every
+                        other sound source drops to the duck level. The level
+                        field appears only while the toggle is on — absent
+                        fields mean the shared default, like every gain
+                        field. */}
+                    <label className="timeline-mute">
+                      <input
+                        type="checkbox"
+                        aria-label={`Duck other audio while ${position} plays`}
+                        checked={track.duck ?? false}
+                        onChange={(event) =>
+                          onSetAudioTrackDuck(track.id, event.target.checked, track.duckLevel)
+                        }
+                      />
+                      Duck others
+                    </label>
+                    {track.duck === true && (
+                      <>
+                        <span>to</span>
+                        <SecondsField
+                          label={`Duck level of ${position} (0 to 1)`}
+                          value={track.duckLevel ?? DEFAULT_DUCK_LEVEL}
+                          max={1}
+                          step={0.05}
+                          onCommit={(level) => onSetAudioTrackDuck(track.id, true, level)}
+                        />
+                      </>
+                    )}
+                  </div>)}
+                  {inspectorGroup('audio-track', 'Effects', <>
+                  {/* Volume changes (#1025), after the gain row, in the zoom
+                      rows' idiom: numbered in time order, the order the
+                      normalized track stores them in. Times are seconds into
+                      the track's trimmed range. */}
+                  {(track.volumeChanges ?? []).map((change, changeIndex) => (
+                    <VolumeChangeFieldsRow
+                      key={change.id}
+                      change={change}
+                      changeIndex={changeIndex}
+                      position={position}
+                      maxStart={trimmedLength}
+                      testId="audio-track-volume-change"
+                      onUpdate={(spec) => onUpdateAudioTrackVolumeChange?.(track.id, change.id, spec)}
+                      onRemove={() => onRemoveAudioTrackVolumeChange?.(track.id, change.id)}
+                    />
+                  ))}
+                  {/* + Effect ▾ (#1025): a track's menu holds one item,
+                      Volume change, enabled while the track's window has
+                      room after its last change (`defaultVolumeChangeFor`). */}
+                  {onAddAudioTrackVolumeChange !== undefined &&
+                    (() => {
+                      const addable = defaultVolumeChangeFor(track.volumeChanges, trimmedLength)
+                      return (
+                        <div className="timeline-entry-effects">
+                          <Menu
+                            label="+ Effect"
+                            ariaLabel={`+ Effect on ${position}`}
+                            menuLabel={`+ Effect on ${position}`}
+                            triggerClassName="timeline-effect-add"
+                            items={[
+                              {
+                                kind: 'action',
+                                label: 'Volume change',
+                                disabled: addable === null,
+                                onSelect: () =>
+                                  addable !== null && onAddAudioTrackVolumeChange(track.id, addable),
+                              },
+                            ]}
+                          />
+                        </div>
+                      )
+                    })()}
+                  </>)}
+                    </>
+    )
+  }
+
+  /**
+   * A video or image overlay's settings (#1140): the body of its row in the list once
+   * expanded, and what the Inspector shows for it, as `entryBody` is for
+   * a sequence entry. Moved here verbatim from the row.
+   */
+  const overlayBody = (overlay: VideoOverlay, position: string) => {
+    const trimmedLength = effectiveDuration(overlay)
+    // What the overlay occupies on screen: its trim, through its
+    // speed segments and pauses (#700) — the bar and the length
+    // shown, as an entry's remapped length is.
+    const outputLength = overlayOutputDuration(overlay)
+    // A still overlay (#294) has no source to trim and no audio:
+    // its window is offset + duration, and the audio controls are
+    // absent rather than disabled — there is nothing to control.
+    const isImage = isImageOverlay(overlay)
+    const editingOverlay = editingOverlayId === overlay.id
+    const set = (change: Partial<VideoOverlayPlacement>) =>
+      onUpdateVideoOverlay(overlay.id, { ...overlayPlacementOf(overlay), ...change })
+    const setImage = (change: Partial<ImageOverlayPlacement>) =>
+      onUpdateVideoOverlay(overlay.id, { ...imageOverlayPlacementOf(overlay), ...change })
+    // The placement fields and the audio fields share one line in a row.
+    // The Inspector puts each in its own group (#1140), so they are
+    // drawn once here and placed by the variant below.
+    const placementFields = (
+      <>
+                    <span>Rect</span>
+                    <LabelledField text="left">
+                      <SecondsField
+                        label={`Left edge of ${position} (percent of frame width)`}
+                        value={toPercent(overlay.x)}
+                        max={100}
+                        step={1}
+                        onCommit={(percent) => {
+                          const x = percent / 100
+                          return isImage ? setImage({ x }) : set({ x })
+                        }}
+                        unit="%"
+                      />
+                    </LabelledField>
+                    <LabelledField text="top">
+                      <SecondsField
+                        label={`Top edge of ${position} (percent of frame height)`}
+                        value={toPercent(overlay.y)}
+                        max={100}
+                        step={1}
+                        onCommit={(percent) => {
+                          const y = percent / 100
+                          return isImage ? setImage({ y }) : set({ y })
+                        }}
+                        unit="%"
+                      />
+                    </LabelledField>
+                    <LabelledField text="width">
+                      <SecondsField
+                        label={`Width of ${position} (percent of frame width)`}
+                        value={toPercent(overlay.width)}
+                        min={MIN_OVERLAY_SIZE * 100}
+                        max={100}
+                        step={1}
+                        onCommit={(percent) => {
+                          const width = percent / 100
+                          return isImage ? setImage({ width }) : set({ width })
+                        }}
+                        unit="%"
+                      />
+                    </LabelledField>
+                    <LabelledField text="height">
+                      <SecondsField
+                        label={`Height of ${position} (percent of frame height)`}
+                        value={toPercent(overlay.height)}
+                        min={MIN_OVERLAY_SIZE * 100}
+                        max={100}
+                        step={1}
+                        onCommit={(percent) => {
+                          const height = percent / 100
+                          return isImage ? setImage({ height }) : set({ height })
+                        }}
+                        unit="%"
+                      />
+                    </LabelledField>
+                    {visualEditors && (
+                      // The visual editor (#422): a toggle, so the same
+                      // button closes what it opened — the zoom's rule
+                      // (#413). It sits with the placement fields it edits
+                      // rather than at the row's end, which the audio group
+                      // owns.
+                      <button
+                        type="button"
+                        className="timeline-adjust-button"
+                        aria-label={`Adjust the placement of ${position} visually`}
+                        aria-expanded={editingOverlay}
+                        title="Drag the overlay's rectangle on a still of the frame"
+                        onClick={() => setEditingOverlayId(editingOverlay ? null : overlay.id)}
+                      >
+                        Adjust visually…
+                      </button>
+                    )}
+      </>
+    )
+    // A still overlay is soundless (#294/#220): the audio controls are
+    // absent, not disabled.
+    const audioFields = !isImage && (
+                      <>
+                        <span>Volume</span>
+                        <SecondsField
+                          label={`Volume of ${position} (0 to ${MAX_VOLUME})`}
+                          value={overlay.volume ?? 1}
+                          max={MAX_VOLUME}
+                          mark={1}
+                          step={0.05}
+                          slider
+                          onCommit={(volume) => set({ volume })}
+                        />
+                        <label className="timeline-mute">
+                          <input
+                            type="checkbox"
+                            aria-label={`Mute ${position}`}
+                            checked={overlay.muted ?? false}
+                            onChange={(event) => set({ muted: event.target.checked })}
+                          />
+                          Mute
+                        </label>
+                        {/* Audio fades (#220), in the audio-track fade-fields
+                            idiom (#104), over the overlay's window — its
+                            remapped length (#700), as an entry's fades span
+                            its output duration. */}
+                        <LabelledField text="Fade in">
+                          <SecondsField
+                            label={`Audio fade-in of ${position} in seconds`}
+                            value={overlay.fadeIn ?? 0}
+                            max={outputLength}
+                            slider
+                            onCommit={(fadeIn) => set({ fadeIn })}
+                            unit="s"
+                          />
+                        </LabelledField>
+                        <LabelledField text="out">
+                          <SecondsField
+                            label={`Audio fade-out of ${position} in seconds`}
+                            value={overlay.fadeOut ?? 0}
+                            max={outputLength}
+                            slider
+                            onCommit={(fadeOut) => set({ fadeOut })}
+                            unit="s"
+                          />
+                        </LabelledField>
+                      </>
+    )
+    const placementEditor = visualEditors && editingOverlay && (
+                    <OverlayEditor
+                      timeline={timeline}
+                      overlay={overlay}
+                      position={position}
+                      onUpdate={(rect) => (isImage ? setImage(rect) : set(rect))}
+                      // A Move's destination (#835): the Move fields' own callback.
+                      onUpdateMove={(id, move) => onUpdateVideoOverlayMove?.(overlay.id, id, move)}
+                      onClose={() => setEditingOverlayId(null)}
+                    />
+    )
+    return (
+                    <>
+                  {inspectorGroup('video-overlay', 'Timing', <div className="video-overlay-controls">
+                    {/* A still shows for a length you set, as a text or a
+                        shape group does; a video plays its trim from where
+                        it starts, as an audio track does (#950). */}
+                    <LabelledField text={isImage ? 'Shows at' : 'Starts at'}>
+                      <SecondsField
+                        label={`Start time of ${position} in seconds`}
+                        value={overlay.offset}
+                        max={86400}
+                        onCommit={(offset) => (isImage ? setImage({ offset }) : set({ offset }))}
+                        unit="s"
+                      />
+                    </LabelledField>
+                    {isImage ? (
+                      <>
+                        {/* A still's window is its length (#294), edited
+                            directly — the still-entry control (#140), not a
+                            trim of a source that does not exist. */}
+                        <LabelledField text="Shows for">
+                          <SecondsField
+                            label={`Duration of ${position} in seconds`}
+                            value={overlay.duration}
+                            max={86400}
+                            onCommit={(duration) => setImage({ duration })}
+                            unit="s"
+                          />
+                        </LabelledField>
+                        <span className="timeline-entry-effective">
+                          shows {summaryTime(overlay.duration)}
+                        </span>
+                      </>
+                    ) : (
+                      <>
+                        <span>In</span>
+                        <SecondsField
+                          label={`Trim in point of ${position} in seconds`}
+                          value={overlay.inPoint}
+                          max={overlay.duration}
+                          onCommit={(inPoint) => set({ inPoint })}
+                          unit="s"
+                        />
+                        <span>Out</span>
+                        <SecondsField
+                          label={`Trim out point of ${position} in seconds`}
+                          value={overlay.outPoint}
+                          max={overlay.duration}
+                          onCommit={(outPoint) => set({ outPoint })}
+                          unit="s"
+                        />
+                        {/* Trim… Cut… Split… (#828) wrap as one group, as on
+                            a track's row. */}
+                        <span className="timeline-trim-group">
+                          {/* The Trim window (#711), as an entry has it (#707):
+                              watching the overlay's own source, with its own
+                              zooms, speed segments and pauses marked. An
+                              overlay sits on no boundary, so no transition
+                              spans. Apply is one `video-overlay-updated`. */}
+                          <button
+                            type="button"
+                            className="timeline-trim-open"
+                            aria-label={`Trim ${position} in the Trim window`}
+                            aria-haspopup="dialog"
+                            title="Trim in a window: watch the overlay's clip and drag In and Out on it"
+                            onClick={() => setTrimmingId(overlay.id)}
+                          >
+                            Trim…
+                          </button>
+                          {trimmingId === overlay.id && (
+                            <TrimDialog
+                              entry={overlay}
+                              position={position}
+                              stepSeconds={stepSeconds}
+                              largeStepSeconds={largeStepSeconds}
+                              onOpen={onPausePreview}
+                              onApply={(inPoint, outPoint) => {
+                                setTrimmingId(null)
+                                set({ inPoint, outPoint })
+                              }}
+                              onClose={() => setTrimmingId(null)}
+                              effectsFor={(range) => overlayTrimEffectsPreview(timeline, overlay.id, range)}
+                            />
+                          )}
+                          {/* Cut… (#828): as an entry's (#827), but Apply
+                              closes up this overlay alone: the part between
+                              the clamps goes, the later part starts where the
+                              earlier now ends, and nothing else moves. */}
+                          {onCutElement !== undefined && (
+                            <button
+                              type="button"
+                              className="timeline-trim-open"
+                              aria-label={`Cut a part out of ${position} in the Cut window`}
+                              aria-haspopup="dialog"
+                              title="Cut in a window: mark a part of the overlay's clip and remove it, the rest closing up"
+                              onClick={() => setCuttingId(overlay.id)}
+                            >
+                              Cut…
+                            </button>
+                          )}
+                          {onCutElement !== undefined && cuttingId === overlay.id && (
+                            <CutDialog
+                              entry={overlay}
+                              position={position}
+                              stepSeconds={stepSeconds}
+                              largeStepSeconds={largeStepSeconds}
+                              onOpen={onPausePreview}
+                              onApply={(clamps) => {
+                                setCuttingId(null)
+                                onCutElement('video-overlay', overlay.id, clamps.from, clamps.to)
+                              }}
+                              onClose={() => setCuttingId(null)}
+                            />
+                          )}
+                          {/* Split… (#826): as an entry's (#825). Apply makes
+                              two overlays that play exactly as this one did,
+                              its speed segments, pauses and zooms cut by the
+                              razor's rules. An image overlay has no source to
+                              cut, so it has no Trim… and no Split…. */}
+                          {onSplitElement !== undefined && (
+                            <button
+                              type="button"
+                              className="timeline-trim-open"
+                              aria-label={`Split ${position} in the Split window`}
+                              aria-haspopup="dialog"
+                              title="Split in a window: pick the moment on the overlay's clip and split it into two there"
+                              onClick={() => setSplittingId(overlay.id)}
+                            >
+                              Split…
+                            </button>
+                          )}
+                          {onSplitElement !== undefined && splittingId === overlay.id && (
+                            <SplitDialog
+                              entry={overlay}
+                              position={position}
+                              stepSeconds={stepSeconds}
+                              largeStepSeconds={largeStepSeconds}
+                              onOpen={onPausePreview}
+                              onApply={(atSourceTime) => {
+                                setSplittingId(null)
+                                onSplitElement('video-overlay', overlay.id, atSourceTime)
+                              }}
+                              onClose={() => setSplittingId(null)}
+                            />
+                          )}
+                        </span>
+                        <span className="timeline-entry-effective">
+                          plays {summaryTime(trimmedLength)} of {summaryTime(overlay.duration)}
+                          {/* Its speed segments and pauses (#700) change
+                              how long it shows — said where the trim math
+                              is, as on an entry (#141). */}
+                          {outputLength !== trimmedLength &&
+                            ` — ${summaryTime(outputLength)} remapped`}
+                        </span>
+                      </>
+                    )}
+                  </div>)}
+                  {variant === 'inspector' ? (
+                    <>
+                      {inspectorGroup('video-overlay', 'Placement', <>
+                        <div className="video-overlay-controls">{placementFields}</div>
+                        {placementEditor}
+                      </>)}
+                      {audioFields !== false &&
+                        inspectorGroup('video-overlay', 'Audio', <div className="video-overlay-controls">{audioFields}</div>)}
+                    </>
+                  ) : (
+                    <>
+                      <div className="video-overlay-controls">
+                        {placementFields}
+                        {audioFields}
+                      </div>
+                      {placementEditor}
+                    </>
+                  )}
+                  {/* The overlay's picture treatments (#420), under the same
+                      disclosure a sequence entry gets — the same three
+                      groups, and Shape in place of Background: the mask is
+                      the placed rectangle's outline (#266), an overlay
+                      treatment, where an overlay has no bars behind it to
+                      fill. */}
+                  {pictureDisclosure(overlay.id, position, [
+                    {
+                      name: 'Color',
+                      applied: overlay.colorAdjustments !== undefined,
+                      controls: (
+                        <ColorAdjustmentControls
+                          position={position}
+                          adjustments={overlay.colorAdjustments}
+                          onCommit={(adjustments) => onSetVideoOverlayColor(overlay.id, adjustments)}
+                        />
+                      ),
+                    },
+                    {
+                      name: 'Orientation',
+                      applied: overlay.orientation !== undefined,
+                      controls: (
+                        <OrientationControls
+                          position={position}
+                          orientation={overlay.orientation}
+                          onCommit={(orientation) =>
+                            onSetVideoOverlayOrientation(overlay.id, orientation)
+                          }
+                        />
+                      ),
+                    },
+                    {
+                      name: 'Crop',
+                      applied: overlay.crop !== undefined,
+                      controls: cropGroupControls(
+                        `overlay:${overlay.id}`,
+                        overlay,
+                        position,
+                        (crop) => onSetVideoOverlayCrop(overlay.id, crop),
+                      ),
+                    },
+                    {
+                      name: 'Shape',
+                      applied: overlay.shapeMask !== undefined,
+                      controls: (
+                        <ShapeMaskControls
+                          position={position}
+                          mask={overlay.shapeMask}
+                          onCommit={(mask) => onSetVideoOverlayMask(overlay.id, mask)}
+                        />
+                      ),
+                    },
+                    {
+                      name: 'Border',
+                      applied: overlay.border !== undefined,
+                      controls: (
+                        <BorderControls
+                          position={position}
+                          border={overlay.border}
+                          frameSize={frameSize}
+                          onCommit={(border) => onSetVideoOverlayBorder?.(overlay.id, border)}
+                        />
+                      ),
+                    },
+                    {
+                      name: 'Shadow',
+                      applied: overlay.shadow !== undefined,
+                      controls: (
+                        <ShadowControls
+                          position={position}
+                          shadow={overlay.shadow}
+                          frameSize={frameSize}
+                          onCommit={(shadow) => onSetVideoOverlayShadow?.(overlay.id, shadow)}
+                        />
+                      ),
+                    },
+                    {
+                      name: 'Spotlight',
+                      applied: overlay.spotlights !== undefined,
+                      controls: (
+                        <SpotlightControls
+                          position={position}
+                          regions={overlay.spotlights}
+                          subject={overlay}
+                          visualEditors={visualEditors}
+                          inPoint={overlay.inPoint}
+                          outPoint={overlay.outPoint}
+                          duration={overlay.duration}
+                          onCommit={(regions) =>
+                            onSetVideoOverlaySpotlights(overlay.id, regions)
+                          }
+                        />
+                      ),
+                    },
+                    {
+                      name: 'Redact',
+                      applied: overlay.redactions !== undefined,
+                      controls: (
+                        <RedactionControls
+                          position={position}
+                          regions={overlay.redactions}
+                          subject={overlay}
+                          visualEditors={visualEditors}
+                          inPoint={overlay.inPoint}
+                          outPoint={overlay.outPoint}
+                          duration={overlay.duration}
+                          onCommit={(regions) =>
+                            onSetVideoOverlayRedactions(overlay.id, regions)
+                          }
+                        />
+                      ),
+                    },
+                  ], 'video-overlay')}
+                  {inspectorGroup('video-overlay', 'Effects', <>
+                  {/* The overlay's zooms (#699), in the entry's zoom-row
+                      idiom: numbered in window order, the order the
+                      normalized overlay stores them in. Their centre is a
+                      fraction of the overlay's rectangle, and the visual
+                      editor (#734) shows exactly that rectangle of the
+                      frame, with the zoom left out. */}
+                  {(overlay.zooms ?? []).map((overlayZoom, zoomIndex) => {
+                    const zoomName = `Zoom ${zoomIndex + 1}`
+                    const editing = editingZoomId === overlayZoom.id
+                    const update = (spec: ZoomSpec) =>
+                      onUpdateVideoOverlayZoom?.(overlay.id, overlayZoom.id, spec)
+                    return (
+                      <Fragment key={overlayZoom.id}>
+                        <ZoomFieldsRow
+                          zoom={overlayZoom}
+                          zoomIndex={zoomIndex}
+                          position={position}
+                          maxStart={trimmedLength}
+                          onUpdate={update}
+                          onRemove={() => onRemoveVideoOverlayZoom?.(overlay.id, overlayZoom.id)}
+                        >
+                          {visualEditors && (
+                            <button
+                              type="button"
+                              className="timeline-adjust-button"
+                              aria-label={`Adjust ${zoomName} of ${position} visually`}
+                              aria-expanded={editing}
+                              title="Drag the zoom's region on a still of the overlay's picture"
+                              onClick={() => setEditingZoomId(editing ? null : overlayZoom.id)}
+                            >
+                              Adjust visually…
+                            </button>
+                          )}
+                        </ZoomFieldsRow>
+                        {visualEditors && editing && (
+                          <ZoomEditor
+                            timeline={timeline}
+                            overlayId={overlay.id}
+                            zoom={overlayZoom}
+                            zoomName={zoomName}
+                            position={position}
+                            onUpdate={update}
+                            onClose={() => setEditingZoomId(null)}
+                          />
+                        )}
+                      </Fragment>
+                    )
+                  })}
+                  {/* The overlay's Moves (#834), after its zooms, in the
+                      zoom rows' idiom: numbered in time order, the order
+                      the normalized overlay stores them in. Times are
+                      seconds since the overlay appears. */}
+                  {(overlay.moves ?? []).map((overlayMove, moveIndex) => (
+                    <MoveFieldsRow
+                      key={overlayMove.id}
+                      move={overlayMove}
+                      moveIndex={moveIndex}
+                      position={position}
+                      maxStart={outputLength}
+                      onUpdate={(spec) => onUpdateVideoOverlayMove?.(overlay.id, overlayMove.id, spec)}
+                      onRemove={() => onRemoveVideoOverlayMove?.(overlay.id, overlayMove.id)}
+                    />
+                  ))}
+                  {/* The overlay's speed segments and pauses (#700), in the
+                      entry's rows. A still overlay carries none, as a still
+                      entry does not. */}
+                  {!isImage && (
+                    <RemapFieldRows
+                      position={position}
+                      effects={overlay.remaps ?? []}
+                      trimmed={trimmedLength}
+                      onUpdate={(id, remap) => onUpdateVideoOverlayRemap?.(overlay.id, id, remap)}
+                      onRemove={(id) => onRemoveVideoOverlayRemap?.(overlay.id, id)}
+                    />
+                  )}
+                  {onUpdateVideoOverlayPictureEffect && onRemoveVideoOverlayPictureEffect && (
+                    // Picture effects (#872), last, in the entry's rows: on a
+                    // video or an image overlay alike, since they change the
+                    // picture, not its timing. Times are seconds since the
+                    // overlay appears, bounded by its time on screen, as a
+                    // Move's are.
+                    <PictureEffectRows
+                      position={position}
+                      effects={overlay.pictureEffects ?? []}
+                      trimmed={outputLength}
+                      onUpdate={(id, spec) => onUpdateVideoOverlayPictureEffect(overlay.id, id, spec)}
+                      onRemove={(id) => onRemoveVideoOverlayPictureEffect(overlay.id, id)}
+                    />
+                  )}
+                  {/* Volume changes (#1027), last, in the entry's rows
+                      (#1026): numbered in time order, the order the
+                      normalized overlay stores them in, with times in
+                      seconds into its trimmed range, the base its zooms
+                      use. An image overlay carries none: it has no sound. */}
+                  {!isImage &&
+                    (overlay.volumeChanges ?? []).map((change, changeIndex) => (
+                      <VolumeChangeFieldsRow
+                        key={change.id}
+                        change={change}
+                        changeIndex={changeIndex}
+                        position={position}
+                        maxStart={trimmedLength}
+                        testId="video-overlay-volume-change"
+                        onUpdate={(spec) => onUpdateVideoOverlayVolumeChange?.(overlay.id, change.id, spec)}
+                        onRemove={() => onRemoveVideoOverlayVolumeChange?.(overlay.id, change.id)}
+                      />
+                    ))}
+                  {/* + Effect ▾ (#699): the entry's menu, offering what an
+                      overlay can carry — Zoom, enabled while the overlay's
+                      window has room for one (`defaultZoomFor`, the entry's
+                      rule), and on a video overlay Speed segment and Pause
+                      (#700), under the entry's rules (`defaultSpeedFor`,
+                      `defaultPauseFor`). A still overlay has no time to
+                      remap, so its menu offers no remap items, as a still
+                      entry's does. A video overlay's Volume change (#1027)
+                      follows its remap items, as on an entry. Move (#834)
+                      and the registered picture effects (#872) follow on
+                      both. */}
+                  {(() => {
+                    const addableZoom = defaultZoomFor(overlay.zooms ?? [], trimmedLength)
+                    const items: MenuItem[] = [
+                      {
+                        kind: 'action',
+                        label: 'Zoom',
+                        disabled: addableZoom === null,
+                        onSelect: () =>
+                          addableZoom !== null && onAddVideoOverlayZoom?.(overlay.id, addableZoom),
+                      },
+                    ]
+                    if (!isImage) {
+                      const overlayRemaps = overlay.remaps ?? []
+                      const addableSpeed = defaultSpeedFor(overlayRemaps, trimmedLength)
+                      const addablePause = defaultPauseFor(overlayRemaps, trimmedLength)
+                      items.push(
+                        {
+                          kind: 'action',
+                          label: 'Speed segment',
+                          disabled: addableSpeed === null,
+                          onSelect: () =>
+                            addableSpeed !== null && onAddVideoOverlayRemap?.(overlay.id, addableSpeed),
+                        },
+                        {
+                          kind: 'action',
+                          label: 'Pause',
+                          disabled: addablePause === null,
+                          onSelect: () =>
+                            addablePause !== null && onAddVideoOverlayRemap?.(overlay.id, addablePause),
+                        },
+                      )
+                      if (onAddVideoOverlayVolumeChange !== undefined) {
+                        // Volume change (#1027), after the remap items, as on
+                        // an entry (#1026): the track's default (#1025), 2 s
+                        // at Level 0.5 after the last change, greyed when no
+                        // room is left in the overlay's trimmed range.
+                        const addableChange = defaultVolumeChangeFor(overlay.volumeChanges, trimmedLength)
+                        items.push({
+                          kind: 'action',
+                          label: 'Volume change',
+                          disabled: addableChange === null,
+                          onSelect: () =>
+                            addableChange !== null && onAddVideoOverlayVolumeChange(overlay.id, addableChange),
+                        })
+                      }
+                    }
+                    // Move (#834), last, on a video or an image overlay: a glide
+                    // after the last Move, to where the overlay already is,
+                    // so adding one changes nothing until it is edited.
+                    const addableMove = defaultMoveFor(overlay)
+                    items.push({
+                      kind: 'action',
+                      label: 'Move',
+                      disabled: addableMove === null || onAddVideoOverlayMove === undefined,
+                      onSelect: () =>
+                        addableMove !== null && onAddVideoOverlayMove?.(overlay.id, addableMove),
+                    })
+                    if (onAddVideoOverlayPictureEffect) {
+                      // One item per registered picture effect (#872), after
+                      // Move, in registration order, as on an entry: the
+                      // default window placed in the overlay's time on
+                      // screen, where its effects' windows lie.
+                      const overlayEffects = overlay.pictureEffects ?? []
+                      for (const definition of pictureEffectRegistry.list()) {
+                        const addable = defaultPictureEffectWindow(
+                          overlayEffects.filter((effect) => effect.type === definition.id),
+                          outputLength,
+                        )
+                        items.push({
+                          kind: 'action',
+                          label: definition.name,
+                          disabled: addable === null,
+                          onSelect: () =>
+                            addable !== null &&
+                            onAddVideoOverlayPictureEffect(overlay.id, definition.id, {
+                              ...addable,
+                              params: pictureEffectParamsFor(definition),
+                            }),
+                        })
+                      }
+                    }
+                    return (
+                      <div className="timeline-entry-effects">
+                        <Menu
+                          label="+ Effect"
+                          ariaLabel={`+ Effect on ${position}`}
+                          menuLabel={`+ Effect on ${position}`}
+                          triggerClassName="timeline-effect-add"
+                          items={items}
+                        />
+                      </div>
+                    )
+                  })()}
+                  </>)}
+                    </>
+    )
+  }
+
+  /**
+   * A shape group's settings (#1140): the body of its row in the list once
+   * expanded, and what the Inspector shows for it, as `entryBody` is for
+   * a sequence entry. Moved here verbatim from the row.
+   */
+  const shapeGroupBody = (group: ShapeGroup, position: string) => {
+    const set = (change: Partial<ShapeGroupSpec>) =>
+      onUpdateShapeGroup?.(group.id, { ...shapeGroupSpecOf(group), ...change })
+    const setShape = (shapeIndex: number, change: ShapeChange) =>
+      set({
+        shapes: group.shapes.map((shape, i) => {
+          if (i !== shapeIndex) return shape
+          // The row offers only the shape's own kind's fields;
+          // solid is stored as no key (#688).
+          const { lineStyle, ...rest } = change
+          const next = { ...shape, ...rest } as Shape
+          return lineStyle === undefined ? next : withLineStyle(next, lineStyle)
+        }),
+      })
+    // A new shape takes the style of the group's last shape — the
+    // fields' form of #681 §2's "the last shape you drew or edited".
+    // A badge (#689) takes the next number and the last badge's
+    // look instead, and is passed over by the other kinds.
+    const addShape = (kind: ShapeKind) =>
+      set({
+        shapes: [
+          ...group.shapes,
+          kind === 'badge'
+            ? newBadge(crypto.randomUUID(), group.shapes)
+            : defaultShape(crypto.randomUUID(), kind, styleForNextShape(group.shapes)),
+        ],
+      })
+    return (
+                    <>
+                      {inspectorGroup('shape-group', 'Timing', <div className="text-overlay-controls">
+                        <LabelledField text="Shows at">
+                          <SecondsField
+                            label={`Start time of ${position} in seconds`}
+                            value={group.offset}
+                            max={86400}
+                            onCommit={(offset) => set({ offset })}
+                            unit="s"
+                          />
+                        </LabelledField>
+                        <LabelledField text="Shows for">
+                          <SecondsField
+                            label={`Duration of ${position} in seconds`}
+                            value={group.duration}
+                            min={0.1}
+                            max={86400}
+                            onCommit={(duration) => set({ duration })}
+                            unit="s"
+                          />
+                        </LabelledField>
+                        {/* The entrance (#690): fade in, or draw the shapes
+                            on. Switching replaces the whole spec, since the
+                            two lengths are alternatives and one key must go;
+                            the length carries over (`withShapeEntrance`). */}
+                        <LabelledField text="Entrance">
+                          <select
+                            aria-label={`Entrance of ${position}`}
+                            value={shapeGroupEntrance(group)}
+                            onChange={(event) =>
+                              onUpdateShapeGroup?.(
+                                group.id,
+                                withShapeEntrance(
+                                  shapeGroupSpecOf(group),
+                                  event.target.value as ShapeEntrance,
+                                ),
+                              )
+                            }
+                          >
+                            {SHAPE_ENTRANCES.map((entrance) => (
+                              <option key={entrance} value={entrance}>
+                                {SHAPE_ENTRANCE_LABELS[entrance]}
+                              </option>
+                            ))}
+                          </select>
+                        </LabelledField>
+                        {group.drawOn === undefined ? (
+                          <LabelledField text="Fade in">
+                            <SecondsField
+                              label={`Fade-in of ${position} in seconds`}
+                              value={group.fadeIn ?? 0}
+                              max={group.duration}
+                              onCommit={(fadeIn) => set({ fadeIn })}
+                              unit="s"
+                            />
+                          </LabelledField>
+                        ) : (
+                          <LabelledField text="over">
+                            <SecondsField
+                              label={`Draw-on time of ${position} in seconds`}
+                              value={group.drawOn}
+                              min={0.1}
+                              max={group.duration}
+                              onCommit={(drawOn) => set({ drawOn })}
+                              unit="s"
+                            />
+                          </LabelledField>
+                        )}
+                        <LabelledField text={group.drawOn === undefined ? 'out' : 'Fade out'}>
+                          <SecondsField
+                            label={`Fade-out of ${position} in seconds`}
+                            value={group.fadeOut ?? 0}
+                            max={group.duration}
+                            onCommit={(fadeOut) => set({ fadeOut })}
+                            unit="s"
+                          />
+                        </LabelledField>
+                      </div>)}
+                      {inspectorGroup('shape-group', 'Shapes', <>
+                      <ol className="shape-list" aria-label={`Shapes in ${position}`}>
+                        {group.shapes.map((shape, shapeIndex) => (
+                          <ShapeFields
+                            key={shape.id}
+                            shape={shape}
+                            name={`${SHAPE_KIND_LABELS[shape.kind]} ${shapeIndex + 1} of ${position}`}
+                            frameSize={frameSize}
+                            onChange={(change) => setShape(shapeIndex, change)}
+                            onRemove={
+                              group.shapes.length > 1
+                                ? () =>
+                                    set({
+                                      shapes: group.shapes.filter((_, i) => i !== shapeIndex),
+                                    })
+                                : undefined
+                            }
+                          />
+                        ))}
+                      </ol>
+                      <div className="text-overlay-controls">
+                        <Menu
+                          label="+ Add shape"
+                          ariaLabel={`Add a shape to ${position}`}
+                          menuLabel={`Add a shape to ${position}`}
+                          items={SHAPE_KINDS.map((kind) => ({
+                            kind: 'action',
+                            label: SHAPE_KIND_LABELS[kind],
+                            onSelect: () => addShape(kind),
+                          }))}
+                        />
+                        {visualEditors && (
+                          // The shape editor (#685): a toggle, as every
+                          // Adjust visually… button is, so the same button
+                          // closes what it opened.
+                          <button
+                            type="button"
+                            className="timeline-adjust-button"
+                            aria-label={`Draw the shapes of ${position} visually`}
+                            aria-expanded={editingShapeGroupId === group.id}
+                            title="Draw, select, move and resize this group's shapes on a still of the frame"
+                            onClick={() =>
+                              setEditingShapeGroupId(
+                                editingShapeGroupId === group.id ? null : group.id,
+                              )
+                            }
+                          >
+                            Draw shapes…
+                          </button>
+                        )}
+                      </div>
+                      {visualEditors && editingShapeGroupId === group.id && (
+                        <ShapeEditor
+                          timeline={timeline}
+                          group={group}
+                          position={position}
+                          frameSize={frameSize}
+                          onCommit={(shapes) => set({ shapes })}
+                          onClose={() => setEditingShapeGroupId(null)}
+                        />
+                      )}
+                      </>)}
+                    </>
+    )
+  }
+
+  /**
+   * A text overlay's settings (#1140): the body of its row in the list once
+   * expanded, and what the Inspector shows for it, as `entryBody` is for
+   * a sequence entry. Moved here verbatim from the row.
+   */
+  const textBody = (text: TextOverlay, position: string) => {
+    const editingText = editingTextId === text.id
+    const set = (change: Partial<TextOverlaySpec>) =>
+      onUpdateText(text.id, { ...textSpecOf(text), ...change })
+    // One line of a row holds the timing, the centre and the fades. The
+    // Inspector puts the centre in a group of its own (#1140), so the
+    // three are drawn once here and placed by the variant below.
+    const timingFields = (
+      <>
+                    <LabelledField text="Shows at">
+                      <SecondsField
+                        label={`Start time of ${position} in seconds`}
+                        value={text.offset}
+                        max={86400}
+                        onCommit={(offset) => set({ offset })}
+                        unit="s"
+                      />
+                    </LabelledField>
+                    <LabelledField text="Shows for">
+                      <SecondsField
+                        label={`Duration of ${position} in seconds`}
+                        value={text.duration}
+                        min={0.1}
+                        max={86400}
+                        onCommit={(duration) => set({ duration })}
+                        unit="s"
+                      />
+                    </LabelledField>
+      </>
+    )
+    const centreFields = (
+      <>
+                    <span>centre</span>
+                    <LabelledField text="x">
+                      <SecondsField
+                        label={`Centre X of ${position} (0 to 1)`}
+                        value={text.x}
+                        max={1}
+                        step={0.05}
+                        onCommit={(x) => set({ x })}
+                      />
+                    </LabelledField>
+                    <LabelledField text="y">
+                      <SecondsField
+                        label={`Centre Y of ${position} (0 to 1)`}
+                        value={text.y}
+                        max={1}
+                        step={0.05}
+                        onCommit={(y) => set({ y })}
+                      />
+                    </LabelledField>
+                    {visualEditors && (
+                      // The visual editor (#424): a toggle, so the same
+                      // button closes what it opened — the zoom's rule
+                      // (#413). Beside the centre fields it edits.
+                      <button
+                        type="button"
+                        className="timeline-adjust-button"
+                        aria-label={`Adjust the placement of ${position} visually`}
+                        aria-expanded={editingText}
+                        title="Drag the text block on a still of the frame"
+                        onClick={() => setEditingTextId(editingText ? null : text.id)}
+                      >
+                        Adjust visually…
+                      </button>
+                    )}
+      </>
+    )
+    const fadeFields = (
+      <>
+                    <LabelledField text="Fade in">
+                      <SecondsField
+                        label={`Fade-in of ${position} in seconds`}
+                        value={text.fadeIn ?? 0}
+                        max={text.duration}
+                        onCommit={(fadeIn) => set({ fadeIn })}
+                        unit="s"
+                      />
+                    </LabelledField>
+                    <LabelledField text="out">
+                      <SecondsField
+                        label={`Fade-out of ${position} in seconds`}
+                        value={text.fadeOut ?? 0}
+                        max={text.duration}
+                        onCommit={(fadeOut) => set({ fadeOut })}
+                        unit="s"
+                      />
+                    </LabelledField>
+      </>
+    )
+    const placementEditor = visualEditors && editingText && (
+                    <TextEditor
+                      timeline={timeline}
+                      text={text}
+                      position={position}
+                      onUpdate={(placement) => set(placement)}
+                      onClose={() => setEditingTextId(null)}
+                    />
+    )
+    return (
+                    <>
+                  {variant === 'inspector' ? (
+                    <>
+                      {inspectorGroup('text', 'Timing', <div className="text-overlay-controls">
+                        {timingFields}
+                        {fadeFields}
+                      </div>)}
+                      {inspectorGroup('text', 'Placement', <>
+                        <div className="text-overlay-controls">{centreFields}</div>
+                        {placementEditor}
+                      </>)}
+                    </>
+                  ) : (
+                    <div className="text-overlay-controls">
+                      {timingFields}
+                      {centreFields}
+                      {fadeFields}
+                    </div>
+                  )}
+                  {inspectorGroup('text', 'Style', <div className="text-overlay-controls">
+                    <FontSelect
+                      label={`Font of ${position}`}
+                      value={text.font}
+                      onChange={(font) => set({ font })}
+                    />
+                    <span>Size</span>
+                    <SecondsField
+                      label={`Size of ${position} (fraction of frame height)`}
+                      value={text.size}
+                      min={MIN_TEXT_SIZE}
+                      max={MAX_TEXT_SIZE}
+                      step={0.01}
+                      onCommit={(size) => set({ size })}
+                    />
+                    <input
+                      type="color"
+                      aria-label={`Color of ${position}`}
+                      value={text.color}
+                      onChange={(event) => set({ color: event.target.value })}
+                    />
+                    <label className="timeline-mute">
+                      <input
+                        type="checkbox"
+                        aria-label={`Bold ${position}`}
+                        checked={text.bold}
+                        onChange={(event) => set({ bold: event.target.checked })}
+                      />
+                      Bold
+                    </label>
+                    <label className="timeline-mute">
+                      <input
+                        type="checkbox"
+                        aria-label={`Italic ${position}`}
+                        checked={text.italic}
+                        onChange={(event) => set({ italic: event.target.checked })}
+                      />
+                      Italic
+                    </label>
+                  </div>)}
+                  {variant !== 'inspector' && placementEditor}
+                    </>
+    )
+  }
+
   // Cut…'s ripple confirmation (#827), which a row's or the Inspector's
   // Cut window asks through.
   const entryCutConfirmation = pendingEntryCut !== null && (
@@ -4602,29 +5865,58 @@ export function Timeline({
   // The Inspector (#1140): the selected element's settings, headed by its
   // name and kind, in the groups `inspectorGroup` draws. Keyed by the
   // element, so a field part-typed for one element is not carried to the
-  // next. This part shows sequence entries; the other kinds follow in
-  // #1140's next part, and until then say where their settings are.
+  // next. Each kind's settings are its row's body, with the accessible
+  // names its row gives them (`position`).
   if (variant === 'inspector') {
-    const inspectedIndex =
-      selection?.kind === 'entry' ? entries.findIndex((entry) => entry.id === selection.id) : -1
-    const inspected = inspectedIndex === -1 ? undefined : entries[inspectedIndex]
+    const inspected = ((): { id: string; name: string; kind: string; body: ReactNode } | null => {
+      if (selection === null) return null
+      const { kind, id } = selection
+      if (kind === 'entry') {
+        const index = entries.findIndex((entry) => entry.id === id)
+        if (index === -1) return null
+        const entry = entries[index]
+        const body = entryBody(entry, index, `${entry.name} at position ${index + 1}`)
+        return { id, name: entry.name, kind: inspectedKindLabel(entry), body }
+      }
+      if (kind === 'audio-track') {
+        const index = audioTracks.findIndex((track) => track.id === id)
+        if (index === -1) return null
+        const track = audioTracks[index]
+        const body = audioTrackBody(track, `audio track ${track.name} at position ${index + 1}`)
+        return { id, name: track.name, kind: 'Audio track', body }
+      }
+      if (kind === 'video-overlay') {
+        const index = videoOverlays.findIndex((overlay) => overlay.id === id)
+        if (index === -1) return null
+        const overlay = videoOverlays[index]
+        const body = overlayBody(overlay, `overlay ${overlay.name} at position ${index + 1}`)
+        return { id, name: overlay.name, kind: isImageOverlay(overlay) ? 'Image overlay' : 'Video overlay', body }
+      }
+      if (kind === 'shape-group') {
+        const index = shapeGroups.findIndex((group) => group.id === id)
+        if (index === -1) return null
+        const group = shapeGroups[index]
+        const body = shapeGroupBody(group, `shape group at position ${index + 1}`)
+        return { id, name: shapeGroupName(group), kind: 'Shape group', body }
+      }
+      const index = texts.findIndex((text) => text.id === id)
+      if (index === -1) return null
+      const text = texts[index]
+      const body = textBody(text, `text overlay at position ${index + 1}`)
+      return { id, name: textName(text.content), kind: 'Text overlay', body }
+    })()
     return (
       <section className="panel inspector" aria-label="Inspector">
         <h2 className="inspector-title">Inspector</h2>
-        {selection === null ? (
+        {inspected === null ? (
           <p className="placeholder">Select an element in the Timeline or the Timeline List to see its settings.</p>
-        ) : inspected === undefined ? (
-          <p className="placeholder">
-            The Inspector shows sequence clips, stills and color slates so far. This element&apos;s settings are
-            in its row in the Timeline List.
-          </p>
         ) : (
           <div className="inspector-element" key={inspected.id}>
             <h3 className="inspector-heading">
               <span className="inspector-name">{inspected.name}</span>
-              <span className="inspector-kind">{inspectedKindLabel(inspected)}</span>
+              <span className="inspector-kind">{inspected.kind}</span>
             </h3>
-            {entryBody(inspected, inspectedIndex, `${inspected.name} at position ${inspectedIndex + 1}`)}
+            {inspected.body}
           </div>
         )}
         {entryCutConfirmation}
@@ -5086,247 +6378,7 @@ export function Timeline({
                       </button>
                     </span>
                   </div>
-                  {!isCollapsed(track.id) && (
-                    <>
-                  <div className="audio-track-controls">
-                    <span>Starts at</span>
-                    <SecondsField
-                      label={`Start time of ${position} in seconds`}
-                      value={track.offset}
-                      // Not laneSpan: a track may start past the video
-                      // sequence's end (silent tail, #102) even though its
-                      // bar renders empty there (#180). Same free bound as
-                      // overlay and text start times.
-                      max={86400}
-                      onCommit={(offset) => onRetimeAudioTrack(track.id, offset)}
-                      unit="s"
-                    />
-                    <span>In</span>
-                    <SecondsField
-                      label={`Trim in point of ${position} in seconds`}
-                      value={track.inPoint}
-                      max={track.duration}
-                      onCommit={(inPoint) => onTrimAudioTrack(track.id, inPoint, track.outPoint)}
-                      unit="s"
-                    />
-                    <span>Out</span>
-                    <SecondsField
-                      label={`Trim out point of ${position} in seconds`}
-                      value={track.outPoint}
-                      max={track.duration}
-                      onCommit={(outPoint) => onTrimAudioTrack(track.id, track.inPoint, outPoint)}
-                      unit="s"
-                    />
-                    {/* Trim… Cut… Split… (#828) wrap as one group: the row
-                        is a wrapping line, and at 360px a third button
-                        left Split… alone on the next line. */}
-                    <span className="timeline-trim-group">
-                      {/* The Trim window (#711), as a sequence entry has it
-                          (#707): with no picture, its strip is the waveform
-                          alone and Play trim plays the sound. A track has no
-                          zooms, speed segments or transitions, so there are
-                          no effects to mark. */}
-                      <button
-                        type="button"
-                        className="timeline-trim-open"
-                        aria-label={`Trim ${position} in the Trim window`}
-                        aria-haspopup="dialog"
-                        title="Trim in a window: listen to the track and drag In and Out on its waveform"
-                        onClick={() => setTrimmingId(track.id)}
-                      >
-                        Trim…
-                      </button>
-                      {trimmingId === track.id && (
-                        <TrimDialog
-                          entry={track}
-                          audioOnly
-                          position={position}
-                          stepSeconds={stepSeconds}
-                          largeStepSeconds={largeStepSeconds}
-                          onOpen={onPausePreview}
-                          onApply={(inPoint, outPoint) => {
-                            setTrimmingId(null)
-                            onTrimAudioTrack(track.id, inPoint, outPoint)
-                          }}
-                          onClose={() => setTrimmingId(null)}
-                          effectsFor={(range) => audioTrackTrimEffectsPreview(timeline, track.id, range)}
-                        />
-                      )}
-                      {/* Cut… (#828): the Cut window with no picture, as
-                          Split… has for a track (#826). Apply removes the
-                          part between the clamps and the later part closes
-                          up; nothing else moves. Between Trim… and Split…,
-                          in the order the customer named. */}
-                      {onCutElement !== undefined && (
-                        <button
-                          type="button"
-                          className="timeline-trim-open"
-                          aria-label={`Cut a part out of ${position} in the Cut window`}
-                          aria-haspopup="dialog"
-                          title="Cut in a window: mark a part of the track on its waveform and remove it, the rest closing up"
-                          onClick={() => setCuttingId(track.id)}
-                        >
-                          Cut…
-                        </button>
-                      )}
-                      {onCutElement !== undefined && cuttingId === track.id && (
-                        <CutDialog
-                          entry={track}
-                          audioOnly
-                          position={position}
-                          stepSeconds={stepSeconds}
-                          largeStepSeconds={largeStepSeconds}
-                          onOpen={onPausePreview}
-                          onApply={(clamps) => {
-                            setCuttingId(null)
-                            onCutElement('audio-track', track.id, clamps.from, clamps.to)
-                          }}
-                          onClose={() => setCuttingId(null)}
-                        />
-                      )}
-                      {/* Split… (#826): the Split window with no picture, as
-                          Trim… has for a track (#711); Apply makes two
-                          tracks that play exactly as this one did. */}
-                      {onSplitElement !== undefined && (
-                        <button
-                          type="button"
-                          className="timeline-trim-open"
-                          aria-label={`Split ${position} in the Split window`}
-                          aria-haspopup="dialog"
-                          title="Split in a window: pick the moment on the track's waveform and split it into two there"
-                          onClick={() => setSplittingId(track.id)}
-                        >
-                          Split…
-                        </button>
-                      )}
-                      {onSplitElement !== undefined && splittingId === track.id && (
-                        <SplitDialog
-                          entry={track}
-                          audioOnly
-                          position={position}
-                          stepSeconds={stepSeconds}
-                          largeStepSeconds={largeStepSeconds}
-                          onOpen={onPausePreview}
-                          onApply={(atSourceTime) => {
-                            setSplittingId(null)
-                            onSplitElement('audio-track', track.id, atSourceTime)
-                          }}
-                          onClose={() => setSplittingId(null)}
-                        />
-                      )}
-                    </span>
-                    <span className="timeline-entry-effective">
-                      plays {summaryTime(trimmedLength)} of {summaryTime(track.duration)}
-                    </span>
-                  </div>
-                  <div className="audio-track-gain">
-                    <span>Volume</span>
-                    <SecondsField
-                      label={`Volume of ${position} (0 to ${MAX_VOLUME})`}
-                      value={track.volume ?? 1}
-                      max={MAX_VOLUME}
-                      mark={1}
-                      step={0.05}
-                      slider
-                      onCommit={(volume) => onSetAudioTrackVolume(track.id, volume)}
-                    />
-                    <LabelledField text="Fade in">
-                      <SecondsField
-                        label={`Fade-in of ${position} in seconds`}
-                        value={track.fadeIn ?? 0}
-                        max={trimmedLength}
-                        slider
-                        onCommit={(fadeIn) =>
-                          onSetAudioTrackFades(track.id, fadeIn, track.fadeOut ?? 0)
-                        }
-                        unit="s"
-                      />
-                    </LabelledField>
-                    <LabelledField text="out">
-                      <SecondsField
-                        label={`Fade-out of ${position} in seconds`}
-                        value={track.fadeOut ?? 0}
-                        max={trimmedLength}
-                        slider
-                        onCommit={(fadeOut) =>
-                          onSetAudioTrackFades(track.id, track.fadeIn ?? 0, fadeOut)
-                        }
-                        unit="s"
-                      />
-                    </LabelledField>
-                    {/* Auto-ducking (#241): while this track plays, every
-                        other sound source drops to the duck level. The level
-                        field appears only while the toggle is on — absent
-                        fields mean the shared default, like every gain
-                        field. */}
-                    <label className="timeline-mute">
-                      <input
-                        type="checkbox"
-                        aria-label={`Duck other audio while ${position} plays`}
-                        checked={track.duck ?? false}
-                        onChange={(event) =>
-                          onSetAudioTrackDuck(track.id, event.target.checked, track.duckLevel)
-                        }
-                      />
-                      Duck others
-                    </label>
-                    {track.duck === true && (
-                      <>
-                        <span>to</span>
-                        <SecondsField
-                          label={`Duck level of ${position} (0 to 1)`}
-                          value={track.duckLevel ?? DEFAULT_DUCK_LEVEL}
-                          max={1}
-                          step={0.05}
-                          onCommit={(level) => onSetAudioTrackDuck(track.id, true, level)}
-                        />
-                      </>
-                    )}
-                  </div>
-                  {/* Volume changes (#1025), after the gain row, in the zoom
-                      rows' idiom: numbered in time order, the order the
-                      normalized track stores them in. Times are seconds into
-                      the track's trimmed range. */}
-                  {(track.volumeChanges ?? []).map((change, changeIndex) => (
-                    <VolumeChangeFieldsRow
-                      key={change.id}
-                      change={change}
-                      changeIndex={changeIndex}
-                      position={position}
-                      maxStart={trimmedLength}
-                      testId="audio-track-volume-change"
-                      onUpdate={(spec) => onUpdateAudioTrackVolumeChange?.(track.id, change.id, spec)}
-                      onRemove={() => onRemoveAudioTrackVolumeChange?.(track.id, change.id)}
-                    />
-                  ))}
-                  {/* + Effect ▾ (#1025): a track's menu holds one item,
-                      Volume change, enabled while the track's window has
-                      room after its last change (`defaultVolumeChangeFor`). */}
-                  {onAddAudioTrackVolumeChange !== undefined &&
-                    (() => {
-                      const addable = defaultVolumeChangeFor(track.volumeChanges, trimmedLength)
-                      return (
-                        <div className="timeline-entry-effects">
-                          <Menu
-                            label="+ Effect"
-                            ariaLabel={`+ Effect on ${position}`}
-                            menuLabel={`+ Effect on ${position}`}
-                            triggerClassName="timeline-effect-add"
-                            items={[
-                              {
-                                kind: 'action',
-                                label: 'Volume change',
-                                disabled: addable === null,
-                                onSelect: () =>
-                                  addable !== null && onAddAudioTrackVolumeChange(track.id, addable),
-                              },
-                            ]}
-                          />
-                        </div>
-                      )
-                    })()}
-                    </>
-                  )}
+                  {!isCollapsed(track.id) && audioTrackBody(track, position)}
                 </li>
               )
             })}
@@ -5352,7 +6404,6 @@ export function Timeline({
                 consequence: 'The clip itself stays in the media library.',
                 action: () => onRemoveVideoOverlay(overlay.id),
               }
-              const trimmedLength = effectiveDuration(overlay)
               // What the overlay occupies on screen: its trim, through its
               // speed segments and pauses (#700) — the bar and the length
               // shown, as an entry's remapped length is.
@@ -5361,11 +6412,6 @@ export function Timeline({
               // its window is offset + duration, and the audio controls are
               // absent rather than disabled — there is nothing to control.
               const isImage = isImageOverlay(overlay)
-              const editingOverlay = editingOverlayId === overlay.id
-              const set = (change: Partial<VideoOverlayPlacement>) =>
-                onUpdateVideoOverlay(overlay.id, { ...overlayPlacementOf(overlay), ...change })
-              const setImage = (change: Partial<ImageOverlayPlacement>) =>
-                onUpdateVideoOverlay(overlay.id, { ...imageOverlayPlacementOf(overlay), ...change })
               return (
                 <li
                   key={overlay.id}
@@ -5429,623 +6475,7 @@ export function Timeline({
                       </button>
                     </span>
                   </div>
-                  {!isCollapsed(overlay.id) && (
-                    <>
-                  <div className="video-overlay-controls">
-                    {/* A still shows for a length you set, as a text or a
-                        shape group does; a video plays its trim from where
-                        it starts, as an audio track does (#950). */}
-                    <LabelledField text={isImage ? 'Shows at' : 'Starts at'}>
-                      <SecondsField
-                        label={`Start time of ${position} in seconds`}
-                        value={overlay.offset}
-                        max={86400}
-                        onCommit={(offset) => (isImage ? setImage({ offset }) : set({ offset }))}
-                        unit="s"
-                      />
-                    </LabelledField>
-                    {isImage ? (
-                      <>
-                        {/* A still's window is its length (#294), edited
-                            directly — the still-entry control (#140), not a
-                            trim of a source that does not exist. */}
-                        <LabelledField text="Shows for">
-                          <SecondsField
-                            label={`Duration of ${position} in seconds`}
-                            value={overlay.duration}
-                            max={86400}
-                            onCommit={(duration) => setImage({ duration })}
-                            unit="s"
-                          />
-                        </LabelledField>
-                        <span className="timeline-entry-effective">
-                          shows {summaryTime(overlay.duration)}
-                        </span>
-                      </>
-                    ) : (
-                      <>
-                        <span>In</span>
-                        <SecondsField
-                          label={`Trim in point of ${position} in seconds`}
-                          value={overlay.inPoint}
-                          max={overlay.duration}
-                          onCommit={(inPoint) => set({ inPoint })}
-                          unit="s"
-                        />
-                        <span>Out</span>
-                        <SecondsField
-                          label={`Trim out point of ${position} in seconds`}
-                          value={overlay.outPoint}
-                          max={overlay.duration}
-                          onCommit={(outPoint) => set({ outPoint })}
-                          unit="s"
-                        />
-                        {/* Trim… Cut… Split… (#828) wrap as one group, as on
-                            a track's row. */}
-                        <span className="timeline-trim-group">
-                          {/* The Trim window (#711), as an entry has it (#707):
-                              watching the overlay's own source, with its own
-                              zooms, speed segments and pauses marked. An
-                              overlay sits on no boundary, so no transition
-                              spans. Apply is one `video-overlay-updated`. */}
-                          <button
-                            type="button"
-                            className="timeline-trim-open"
-                            aria-label={`Trim ${position} in the Trim window`}
-                            aria-haspopup="dialog"
-                            title="Trim in a window: watch the overlay's clip and drag In and Out on it"
-                            onClick={() => setTrimmingId(overlay.id)}
-                          >
-                            Trim…
-                          </button>
-                          {trimmingId === overlay.id && (
-                            <TrimDialog
-                              entry={overlay}
-                              position={position}
-                              stepSeconds={stepSeconds}
-                              largeStepSeconds={largeStepSeconds}
-                              onOpen={onPausePreview}
-                              onApply={(inPoint, outPoint) => {
-                                setTrimmingId(null)
-                                set({ inPoint, outPoint })
-                              }}
-                              onClose={() => setTrimmingId(null)}
-                              effectsFor={(range) => overlayTrimEffectsPreview(timeline, overlay.id, range)}
-                            />
-                          )}
-                          {/* Cut… (#828): as an entry's (#827), but Apply
-                              closes up this overlay alone: the part between
-                              the clamps goes, the later part starts where the
-                              earlier now ends, and nothing else moves. */}
-                          {onCutElement !== undefined && (
-                            <button
-                              type="button"
-                              className="timeline-trim-open"
-                              aria-label={`Cut a part out of ${position} in the Cut window`}
-                              aria-haspopup="dialog"
-                              title="Cut in a window: mark a part of the overlay's clip and remove it, the rest closing up"
-                              onClick={() => setCuttingId(overlay.id)}
-                            >
-                              Cut…
-                            </button>
-                          )}
-                          {onCutElement !== undefined && cuttingId === overlay.id && (
-                            <CutDialog
-                              entry={overlay}
-                              position={position}
-                              stepSeconds={stepSeconds}
-                              largeStepSeconds={largeStepSeconds}
-                              onOpen={onPausePreview}
-                              onApply={(clamps) => {
-                                setCuttingId(null)
-                                onCutElement('video-overlay', overlay.id, clamps.from, clamps.to)
-                              }}
-                              onClose={() => setCuttingId(null)}
-                            />
-                          )}
-                          {/* Split… (#826): as an entry's (#825). Apply makes
-                              two overlays that play exactly as this one did,
-                              its speed segments, pauses and zooms cut by the
-                              razor's rules. An image overlay has no source to
-                              cut, so it has no Trim… and no Split…. */}
-                          {onSplitElement !== undefined && (
-                            <button
-                              type="button"
-                              className="timeline-trim-open"
-                              aria-label={`Split ${position} in the Split window`}
-                              aria-haspopup="dialog"
-                              title="Split in a window: pick the moment on the overlay's clip and split it into two there"
-                              onClick={() => setSplittingId(overlay.id)}
-                            >
-                              Split…
-                            </button>
-                          )}
-                          {onSplitElement !== undefined && splittingId === overlay.id && (
-                            <SplitDialog
-                              entry={overlay}
-                              position={position}
-                              stepSeconds={stepSeconds}
-                              largeStepSeconds={largeStepSeconds}
-                              onOpen={onPausePreview}
-                              onApply={(atSourceTime) => {
-                                setSplittingId(null)
-                                onSplitElement('video-overlay', overlay.id, atSourceTime)
-                              }}
-                              onClose={() => setSplittingId(null)}
-                            />
-                          )}
-                        </span>
-                        <span className="timeline-entry-effective">
-                          plays {summaryTime(trimmedLength)} of {summaryTime(overlay.duration)}
-                          {/* Its speed segments and pauses (#700) change
-                              how long it shows — said where the trim math
-                              is, as on an entry (#141). */}
-                          {outputLength !== trimmedLength &&
-                            ` — ${summaryTime(outputLength)} remapped`}
-                        </span>
-                      </>
-                    )}
-                  </div>
-                  <div className="video-overlay-controls">
-                    <span>Rect</span>
-                    <LabelledField text="left">
-                      <SecondsField
-                        label={`Left edge of ${position} (percent of frame width)`}
-                        value={toPercent(overlay.x)}
-                        max={100}
-                        step={1}
-                        onCommit={(percent) => {
-                          const x = percent / 100
-                          return isImage ? setImage({ x }) : set({ x })
-                        }}
-                        unit="%"
-                      />
-                    </LabelledField>
-                    <LabelledField text="top">
-                      <SecondsField
-                        label={`Top edge of ${position} (percent of frame height)`}
-                        value={toPercent(overlay.y)}
-                        max={100}
-                        step={1}
-                        onCommit={(percent) => {
-                          const y = percent / 100
-                          return isImage ? setImage({ y }) : set({ y })
-                        }}
-                        unit="%"
-                      />
-                    </LabelledField>
-                    <LabelledField text="width">
-                      <SecondsField
-                        label={`Width of ${position} (percent of frame width)`}
-                        value={toPercent(overlay.width)}
-                        min={MIN_OVERLAY_SIZE * 100}
-                        max={100}
-                        step={1}
-                        onCommit={(percent) => {
-                          const width = percent / 100
-                          return isImage ? setImage({ width }) : set({ width })
-                        }}
-                        unit="%"
-                      />
-                    </LabelledField>
-                    <LabelledField text="height">
-                      <SecondsField
-                        label={`Height of ${position} (percent of frame height)`}
-                        value={toPercent(overlay.height)}
-                        min={MIN_OVERLAY_SIZE * 100}
-                        max={100}
-                        step={1}
-                        onCommit={(percent) => {
-                          const height = percent / 100
-                          return isImage ? setImage({ height }) : set({ height })
-                        }}
-                        unit="%"
-                      />
-                    </LabelledField>
-                    {visualEditors && (
-                      // The visual editor (#422): a toggle, so the same
-                      // button closes what it opened — the zoom's rule
-                      // (#413). It sits with the placement fields it edits
-                      // rather than at the row's end, which the audio group
-                      // owns.
-                      <button
-                        type="button"
-                        className="timeline-adjust-button"
-                        aria-label={`Adjust the placement of ${position} visually`}
-                        aria-expanded={editingOverlay}
-                        title="Drag the overlay's rectangle on a still of the frame"
-                        onClick={() => setEditingOverlayId(editingOverlay ? null : overlay.id)}
-                      >
-                        Adjust visually…
-                      </button>
-                    )}
-                    {/* A still overlay is soundless (#294/#220): the audio
-                        controls are absent, not disabled. */}
-                    {!isImage && (
-                      <>
-                        <span>Volume</span>
-                        <SecondsField
-                          label={`Volume of ${position} (0 to ${MAX_VOLUME})`}
-                          value={overlay.volume ?? 1}
-                          max={MAX_VOLUME}
-                          mark={1}
-                          step={0.05}
-                          slider
-                          onCommit={(volume) => set({ volume })}
-                        />
-                        <label className="timeline-mute">
-                          <input
-                            type="checkbox"
-                            aria-label={`Mute ${position}`}
-                            checked={overlay.muted ?? false}
-                            onChange={(event) => set({ muted: event.target.checked })}
-                          />
-                          Mute
-                        </label>
-                        {/* Audio fades (#220), in the audio-track fade-fields
-                            idiom (#104), over the overlay's window — its
-                            remapped length (#700), as an entry's fades span
-                            its output duration. */}
-                        <LabelledField text="Fade in">
-                          <SecondsField
-                            label={`Audio fade-in of ${position} in seconds`}
-                            value={overlay.fadeIn ?? 0}
-                            max={outputLength}
-                            slider
-                            onCommit={(fadeIn) => set({ fadeIn })}
-                            unit="s"
-                          />
-                        </LabelledField>
-                        <LabelledField text="out">
-                          <SecondsField
-                            label={`Audio fade-out of ${position} in seconds`}
-                            value={overlay.fadeOut ?? 0}
-                            max={outputLength}
-                            slider
-                            onCommit={(fadeOut) => set({ fadeOut })}
-                            unit="s"
-                          />
-                        </LabelledField>
-                      </>
-                    )}
-                  </div>
-                  {visualEditors && editingOverlay && (
-                    <OverlayEditor
-                      timeline={timeline}
-                      overlay={overlay}
-                      position={position}
-                      onUpdate={(rect) => (isImage ? setImage(rect) : set(rect))}
-                      // A Move's destination (#835): the Move fields' own callback.
-                      onUpdateMove={(id, move) => onUpdateVideoOverlayMove?.(overlay.id, id, move)}
-                      onClose={() => setEditingOverlayId(null)}
-                    />
-                  )}
-                  {/* The overlay's picture treatments (#420), under the same
-                      disclosure a sequence entry gets — the same three
-                      groups, and Shape in place of Background: the mask is
-                      the placed rectangle's outline (#266), an overlay
-                      treatment, where an overlay has no bars behind it to
-                      fill. */}
-                  {pictureDisclosure(overlay.id, position, [
-                    {
-                      name: 'Color',
-                      applied: overlay.colorAdjustments !== undefined,
-                      controls: (
-                        <ColorAdjustmentControls
-                          position={position}
-                          adjustments={overlay.colorAdjustments}
-                          onCommit={(adjustments) => onSetVideoOverlayColor(overlay.id, adjustments)}
-                        />
-                      ),
-                    },
-                    {
-                      name: 'Orientation',
-                      applied: overlay.orientation !== undefined,
-                      controls: (
-                        <OrientationControls
-                          position={position}
-                          orientation={overlay.orientation}
-                          onCommit={(orientation) =>
-                            onSetVideoOverlayOrientation(overlay.id, orientation)
-                          }
-                        />
-                      ),
-                    },
-                    {
-                      name: 'Crop',
-                      applied: overlay.crop !== undefined,
-                      controls: cropGroupControls(
-                        `overlay:${overlay.id}`,
-                        overlay,
-                        position,
-                        (crop) => onSetVideoOverlayCrop(overlay.id, crop),
-                      ),
-                    },
-                    {
-                      name: 'Shape',
-                      applied: overlay.shapeMask !== undefined,
-                      controls: (
-                        <ShapeMaskControls
-                          position={position}
-                          mask={overlay.shapeMask}
-                          onCommit={(mask) => onSetVideoOverlayMask(overlay.id, mask)}
-                        />
-                      ),
-                    },
-                    {
-                      name: 'Border',
-                      applied: overlay.border !== undefined,
-                      controls: (
-                        <BorderControls
-                          position={position}
-                          border={overlay.border}
-                          frameSize={frameSize}
-                          onCommit={(border) => onSetVideoOverlayBorder?.(overlay.id, border)}
-                        />
-                      ),
-                    },
-                    {
-                      name: 'Shadow',
-                      applied: overlay.shadow !== undefined,
-                      controls: (
-                        <ShadowControls
-                          position={position}
-                          shadow={overlay.shadow}
-                          frameSize={frameSize}
-                          onCommit={(shadow) => onSetVideoOverlayShadow?.(overlay.id, shadow)}
-                        />
-                      ),
-                    },
-                    {
-                      name: 'Spotlight',
-                      applied: overlay.spotlights !== undefined,
-                      controls: (
-                        <SpotlightControls
-                          position={position}
-                          regions={overlay.spotlights}
-                          subject={overlay}
-                          visualEditors={visualEditors}
-                          inPoint={overlay.inPoint}
-                          outPoint={overlay.outPoint}
-                          duration={overlay.duration}
-                          onCommit={(regions) =>
-                            onSetVideoOverlaySpotlights(overlay.id, regions)
-                          }
-                        />
-                      ),
-                    },
-                    {
-                      name: 'Redact',
-                      applied: overlay.redactions !== undefined,
-                      controls: (
-                        <RedactionControls
-                          position={position}
-                          regions={overlay.redactions}
-                          subject={overlay}
-                          visualEditors={visualEditors}
-                          inPoint={overlay.inPoint}
-                          outPoint={overlay.outPoint}
-                          duration={overlay.duration}
-                          onCommit={(regions) =>
-                            onSetVideoOverlayRedactions(overlay.id, regions)
-                          }
-                        />
-                      ),
-                    },
-                  ], 'video-overlay')}
-                  {/* The overlay's zooms (#699), in the entry's zoom-row
-                      idiom: numbered in window order, the order the
-                      normalized overlay stores them in. Their centre is a
-                      fraction of the overlay's rectangle, and the visual
-                      editor (#734) shows exactly that rectangle of the
-                      frame, with the zoom left out. */}
-                  {(overlay.zooms ?? []).map((overlayZoom, zoomIndex) => {
-                    const zoomName = `Zoom ${zoomIndex + 1}`
-                    const editing = editingZoomId === overlayZoom.id
-                    const update = (spec: ZoomSpec) =>
-                      onUpdateVideoOverlayZoom?.(overlay.id, overlayZoom.id, spec)
-                    return (
-                      <Fragment key={overlayZoom.id}>
-                        <ZoomFieldsRow
-                          zoom={overlayZoom}
-                          zoomIndex={zoomIndex}
-                          position={position}
-                          maxStart={trimmedLength}
-                          onUpdate={update}
-                          onRemove={() => onRemoveVideoOverlayZoom?.(overlay.id, overlayZoom.id)}
-                        >
-                          {visualEditors && (
-                            <button
-                              type="button"
-                              className="timeline-adjust-button"
-                              aria-label={`Adjust ${zoomName} of ${position} visually`}
-                              aria-expanded={editing}
-                              title="Drag the zoom's region on a still of the overlay's picture"
-                              onClick={() => setEditingZoomId(editing ? null : overlayZoom.id)}
-                            >
-                              Adjust visually…
-                            </button>
-                          )}
-                        </ZoomFieldsRow>
-                        {visualEditors && editing && (
-                          <ZoomEditor
-                            timeline={timeline}
-                            overlayId={overlay.id}
-                            zoom={overlayZoom}
-                            zoomName={zoomName}
-                            position={position}
-                            onUpdate={update}
-                            onClose={() => setEditingZoomId(null)}
-                          />
-                        )}
-                      </Fragment>
-                    )
-                  })}
-                  {/* The overlay's Moves (#834), after its zooms, in the
-                      zoom rows' idiom: numbered in time order, the order
-                      the normalized overlay stores them in. Times are
-                      seconds since the overlay appears. */}
-                  {(overlay.moves ?? []).map((overlayMove, moveIndex) => (
-                    <MoveFieldsRow
-                      key={overlayMove.id}
-                      move={overlayMove}
-                      moveIndex={moveIndex}
-                      position={position}
-                      maxStart={outputLength}
-                      onUpdate={(spec) => onUpdateVideoOverlayMove?.(overlay.id, overlayMove.id, spec)}
-                      onRemove={() => onRemoveVideoOverlayMove?.(overlay.id, overlayMove.id)}
-                    />
-                  ))}
-                  {/* The overlay's speed segments and pauses (#700), in the
-                      entry's rows. A still overlay carries none, as a still
-                      entry does not. */}
-                  {!isImage && (
-                    <RemapFieldRows
-                      position={position}
-                      effects={overlay.remaps ?? []}
-                      trimmed={trimmedLength}
-                      onUpdate={(id, remap) => onUpdateVideoOverlayRemap?.(overlay.id, id, remap)}
-                      onRemove={(id) => onRemoveVideoOverlayRemap?.(overlay.id, id)}
-                    />
-                  )}
-                  {onUpdateVideoOverlayPictureEffect && onRemoveVideoOverlayPictureEffect && (
-                    // Picture effects (#872), last, in the entry's rows: on a
-                    // video or an image overlay alike, since they change the
-                    // picture, not its timing. Times are seconds since the
-                    // overlay appears, bounded by its time on screen, as a
-                    // Move's are.
-                    <PictureEffectRows
-                      position={position}
-                      effects={overlay.pictureEffects ?? []}
-                      trimmed={outputLength}
-                      onUpdate={(id, spec) => onUpdateVideoOverlayPictureEffect(overlay.id, id, spec)}
-                      onRemove={(id) => onRemoveVideoOverlayPictureEffect(overlay.id, id)}
-                    />
-                  )}
-                  {/* Volume changes (#1027), last, in the entry's rows
-                      (#1026): numbered in time order, the order the
-                      normalized overlay stores them in, with times in
-                      seconds into its trimmed range, the base its zooms
-                      use. An image overlay carries none: it has no sound. */}
-                  {!isImage &&
-                    (overlay.volumeChanges ?? []).map((change, changeIndex) => (
-                      <VolumeChangeFieldsRow
-                        key={change.id}
-                        change={change}
-                        changeIndex={changeIndex}
-                        position={position}
-                        maxStart={trimmedLength}
-                        testId="video-overlay-volume-change"
-                        onUpdate={(spec) => onUpdateVideoOverlayVolumeChange?.(overlay.id, change.id, spec)}
-                        onRemove={() => onRemoveVideoOverlayVolumeChange?.(overlay.id, change.id)}
-                      />
-                    ))}
-                  {/* + Effect ▾ (#699): the entry's menu, offering what an
-                      overlay can carry — Zoom, enabled while the overlay's
-                      window has room for one (`defaultZoomFor`, the entry's
-                      rule), and on a video overlay Speed segment and Pause
-                      (#700), under the entry's rules (`defaultSpeedFor`,
-                      `defaultPauseFor`). A still overlay has no time to
-                      remap, so its menu offers no remap items, as a still
-                      entry's does. A video overlay's Volume change (#1027)
-                      follows its remap items, as on an entry. Move (#834)
-                      and the registered picture effects (#872) follow on
-                      both. */}
-                  {(() => {
-                    const addableZoom = defaultZoomFor(overlay.zooms ?? [], trimmedLength)
-                    const items: MenuItem[] = [
-                      {
-                        kind: 'action',
-                        label: 'Zoom',
-                        disabled: addableZoom === null,
-                        onSelect: () =>
-                          addableZoom !== null && onAddVideoOverlayZoom?.(overlay.id, addableZoom),
-                      },
-                    ]
-                    if (!isImage) {
-                      const overlayRemaps = overlay.remaps ?? []
-                      const addableSpeed = defaultSpeedFor(overlayRemaps, trimmedLength)
-                      const addablePause = defaultPauseFor(overlayRemaps, trimmedLength)
-                      items.push(
-                        {
-                          kind: 'action',
-                          label: 'Speed segment',
-                          disabled: addableSpeed === null,
-                          onSelect: () =>
-                            addableSpeed !== null && onAddVideoOverlayRemap?.(overlay.id, addableSpeed),
-                        },
-                        {
-                          kind: 'action',
-                          label: 'Pause',
-                          disabled: addablePause === null,
-                          onSelect: () =>
-                            addablePause !== null && onAddVideoOverlayRemap?.(overlay.id, addablePause),
-                        },
-                      )
-                      if (onAddVideoOverlayVolumeChange !== undefined) {
-                        // Volume change (#1027), after the remap items, as on
-                        // an entry (#1026): the track's default (#1025), 2 s
-                        // at Level 0.5 after the last change, greyed when no
-                        // room is left in the overlay's trimmed range.
-                        const addableChange = defaultVolumeChangeFor(overlay.volumeChanges, trimmedLength)
-                        items.push({
-                          kind: 'action',
-                          label: 'Volume change',
-                          disabled: addableChange === null,
-                          onSelect: () =>
-                            addableChange !== null && onAddVideoOverlayVolumeChange(overlay.id, addableChange),
-                        })
-                      }
-                    }
-                    // Move (#834), last, on a video or an image overlay: a glide
-                    // after the last Move, to where the overlay already is,
-                    // so adding one changes nothing until it is edited.
-                    const addableMove = defaultMoveFor(overlay)
-                    items.push({
-                      kind: 'action',
-                      label: 'Move',
-                      disabled: addableMove === null || onAddVideoOverlayMove === undefined,
-                      onSelect: () =>
-                        addableMove !== null && onAddVideoOverlayMove?.(overlay.id, addableMove),
-                    })
-                    if (onAddVideoOverlayPictureEffect) {
-                      // One item per registered picture effect (#872), after
-                      // Move, in registration order, as on an entry: the
-                      // default window placed in the overlay's time on
-                      // screen, where its effects' windows lie.
-                      const overlayEffects = overlay.pictureEffects ?? []
-                      for (const definition of pictureEffectRegistry.list()) {
-                        const addable = defaultPictureEffectWindow(
-                          overlayEffects.filter((effect) => effect.type === definition.id),
-                          outputLength,
-                        )
-                        items.push({
-                          kind: 'action',
-                          label: definition.name,
-                          disabled: addable === null,
-                          onSelect: () =>
-                            addable !== null &&
-                            onAddVideoOverlayPictureEffect(overlay.id, definition.id, {
-                              ...addable,
-                              params: pictureEffectParamsFor(definition),
-                            }),
-                        })
-                      }
-                    }
-                    return (
-                      <div className="timeline-entry-effects">
-                        <Menu
-                          label="+ Effect"
-                          ariaLabel={`+ Effect on ${position}`}
-                          menuLabel={`+ Effect on ${position}`}
-                          triggerClassName="timeline-effect-add"
-                          items={items}
-                        />
-                      </div>
-                    )
-                  })()}
-                    </>
-                  )}
+                  {!isCollapsed(overlay.id) && overlayBody(overlay, position)}
                 </li>
               )
             })}
@@ -6071,32 +6501,6 @@ export function Timeline({
                 consequence: `Its ${group.shapes.length === 1 ? 'shape is' : `${group.shapes.length} shapes are`} discarded.`,
                 action: () => onRemoveShapeGroup?.(group.id),
               }
-              const set = (change: Partial<ShapeGroupSpec>) =>
-                onUpdateShapeGroup?.(group.id, { ...shapeGroupSpecOf(group), ...change })
-              const setShape = (shapeIndex: number, change: ShapeChange) =>
-                set({
-                  shapes: group.shapes.map((shape, i) => {
-                    if (i !== shapeIndex) return shape
-                    // The row offers only the shape's own kind's fields;
-                    // solid is stored as no key (#688).
-                    const { lineStyle, ...rest } = change
-                    const next = { ...shape, ...rest } as Shape
-                    return lineStyle === undefined ? next : withLineStyle(next, lineStyle)
-                  }),
-                })
-              // A new shape takes the style of the group's last shape — the
-              // fields' form of #681 §2's "the last shape you drew or edited".
-              // A badge (#689) takes the next number and the last badge's
-              // look instead, and is passed over by the other kinds.
-              const addShape = (kind: ShapeKind) =>
-                set({
-                  shapes: [
-                    ...group.shapes,
-                    kind === 'badge'
-                      ? newBadge(crypto.randomUUID(), group.shapes)
-                      : defaultShape(crypto.randomUUID(), kind, styleForNextShape(group.shapes)),
-                  ],
-                })
               return (
                 <li
                   key={group.id}
@@ -6126,147 +6530,7 @@ export function Timeline({
                       </button>
                     </span>
                   </div>
-                  {!isCollapsed(group.id) && (
-                    <>
-                      <div className="text-overlay-controls">
-                        <LabelledField text="Shows at">
-                          <SecondsField
-                            label={`Start time of ${position} in seconds`}
-                            value={group.offset}
-                            max={86400}
-                            onCommit={(offset) => set({ offset })}
-                            unit="s"
-                          />
-                        </LabelledField>
-                        <LabelledField text="Shows for">
-                          <SecondsField
-                            label={`Duration of ${position} in seconds`}
-                            value={group.duration}
-                            min={0.1}
-                            max={86400}
-                            onCommit={(duration) => set({ duration })}
-                            unit="s"
-                          />
-                        </LabelledField>
-                        {/* The entrance (#690): fade in, or draw the shapes
-                            on. Switching replaces the whole spec, since the
-                            two lengths are alternatives and one key must go;
-                            the length carries over (`withShapeEntrance`). */}
-                        <LabelledField text="Entrance">
-                          <select
-                            aria-label={`Entrance of ${position}`}
-                            value={shapeGroupEntrance(group)}
-                            onChange={(event) =>
-                              onUpdateShapeGroup?.(
-                                group.id,
-                                withShapeEntrance(
-                                  shapeGroupSpecOf(group),
-                                  event.target.value as ShapeEntrance,
-                                ),
-                              )
-                            }
-                          >
-                            {SHAPE_ENTRANCES.map((entrance) => (
-                              <option key={entrance} value={entrance}>
-                                {SHAPE_ENTRANCE_LABELS[entrance]}
-                              </option>
-                            ))}
-                          </select>
-                        </LabelledField>
-                        {group.drawOn === undefined ? (
-                          <LabelledField text="Fade in">
-                            <SecondsField
-                              label={`Fade-in of ${position} in seconds`}
-                              value={group.fadeIn ?? 0}
-                              max={group.duration}
-                              onCommit={(fadeIn) => set({ fadeIn })}
-                              unit="s"
-                            />
-                          </LabelledField>
-                        ) : (
-                          <LabelledField text="over">
-                            <SecondsField
-                              label={`Draw-on time of ${position} in seconds`}
-                              value={group.drawOn}
-                              min={0.1}
-                              max={group.duration}
-                              onCommit={(drawOn) => set({ drawOn })}
-                              unit="s"
-                            />
-                          </LabelledField>
-                        )}
-                        <LabelledField text={group.drawOn === undefined ? 'out' : 'Fade out'}>
-                          <SecondsField
-                            label={`Fade-out of ${position} in seconds`}
-                            value={group.fadeOut ?? 0}
-                            max={group.duration}
-                            onCommit={(fadeOut) => set({ fadeOut })}
-                            unit="s"
-                          />
-                        </LabelledField>
-                      </div>
-                      <ol className="shape-list" aria-label={`Shapes in ${position}`}>
-                        {group.shapes.map((shape, shapeIndex) => (
-                          <ShapeFields
-                            key={shape.id}
-                            shape={shape}
-                            name={`${SHAPE_KIND_LABELS[shape.kind]} ${shapeIndex + 1} of ${position}`}
-                            frameSize={frameSize}
-                            onChange={(change) => setShape(shapeIndex, change)}
-                            onRemove={
-                              group.shapes.length > 1
-                                ? () =>
-                                    set({
-                                      shapes: group.shapes.filter((_, i) => i !== shapeIndex),
-                                    })
-                                : undefined
-                            }
-                          />
-                        ))}
-                      </ol>
-                      <div className="text-overlay-controls">
-                        <Menu
-                          label="+ Add shape"
-                          ariaLabel={`Add a shape to ${position}`}
-                          menuLabel={`Add a shape to ${position}`}
-                          items={SHAPE_KINDS.map((kind) => ({
-                            kind: 'action',
-                            label: SHAPE_KIND_LABELS[kind],
-                            onSelect: () => addShape(kind),
-                          }))}
-                        />
-                        {visualEditors && (
-                          // The shape editor (#685): a toggle, as every
-                          // Adjust visually… button is, so the same button
-                          // closes what it opened.
-                          <button
-                            type="button"
-                            className="timeline-adjust-button"
-                            aria-label={`Draw the shapes of ${position} visually`}
-                            aria-expanded={editingShapeGroupId === group.id}
-                            title="Draw, select, move and resize this group's shapes on a still of the frame"
-                            onClick={() =>
-                              setEditingShapeGroupId(
-                                editingShapeGroupId === group.id ? null : group.id,
-                              )
-                            }
-                          >
-                            Draw shapes…
-                          </button>
-                        )}
-                      </div>
-                      {visualEditors && editingShapeGroupId === group.id && (
-                        <ShapeEditor
-                          timeline={timeline}
-                          group={group}
-                          position={position}
-                          frameSize={frameSize}
-                          onCommit={(shapes) => set({ shapes })}
-                          onClose={() => setEditingShapeGroupId(null)}
-                        />
-                      )}
-                    </>
-                  )}
+                  {!isCollapsed(group.id) && shapeGroupBody(group, position)}
                 </li>
               )
             })}
@@ -6287,7 +6551,6 @@ export function Timeline({
                 consequence: 'Its text content is discarded.',
                 action: () => onRemoveText(text.id),
               }
-              const editingText = editingTextId === text.id
               const set = (change: Partial<TextOverlaySpec>) =>
                 onUpdateText(text.id, { ...textSpecOf(text), ...change })
               return (
@@ -6336,132 +6599,7 @@ export function Timeline({
                       </button>
                     </span>
                   </div>
-                  {!isCollapsed(text.id) && (
-                    <>
-                  <div className="text-overlay-controls">
-                    <LabelledField text="Shows at">
-                      <SecondsField
-                        label={`Start time of ${position} in seconds`}
-                        value={text.offset}
-                        max={86400}
-                        onCommit={(offset) => set({ offset })}
-                        unit="s"
-                      />
-                    </LabelledField>
-                    <LabelledField text="Shows for">
-                      <SecondsField
-                        label={`Duration of ${position} in seconds`}
-                        value={text.duration}
-                        min={0.1}
-                        max={86400}
-                        onCommit={(duration) => set({ duration })}
-                        unit="s"
-                      />
-                    </LabelledField>
-                    <span>centre</span>
-                    <LabelledField text="x">
-                      <SecondsField
-                        label={`Centre X of ${position} (0 to 1)`}
-                        value={text.x}
-                        max={1}
-                        step={0.05}
-                        onCommit={(x) => set({ x })}
-                      />
-                    </LabelledField>
-                    <LabelledField text="y">
-                      <SecondsField
-                        label={`Centre Y of ${position} (0 to 1)`}
-                        value={text.y}
-                        max={1}
-                        step={0.05}
-                        onCommit={(y) => set({ y })}
-                      />
-                    </LabelledField>
-                    {visualEditors && (
-                      // The visual editor (#424): a toggle, so the same
-                      // button closes what it opened — the zoom's rule
-                      // (#413). Beside the centre fields it edits.
-                      <button
-                        type="button"
-                        className="timeline-adjust-button"
-                        aria-label={`Adjust the placement of ${position} visually`}
-                        aria-expanded={editingText}
-                        title="Drag the text block on a still of the frame"
-                        onClick={() => setEditingTextId(editingText ? null : text.id)}
-                      >
-                        Adjust visually…
-                      </button>
-                    )}
-                    <LabelledField text="Fade in">
-                      <SecondsField
-                        label={`Fade-in of ${position} in seconds`}
-                        value={text.fadeIn ?? 0}
-                        max={text.duration}
-                        onCommit={(fadeIn) => set({ fadeIn })}
-                        unit="s"
-                      />
-                    </LabelledField>
-                    <LabelledField text="out">
-                      <SecondsField
-                        label={`Fade-out of ${position} in seconds`}
-                        value={text.fadeOut ?? 0}
-                        max={text.duration}
-                        onCommit={(fadeOut) => set({ fadeOut })}
-                        unit="s"
-                      />
-                    </LabelledField>
-                  </div>
-                  <div className="text-overlay-controls">
-                    <FontSelect
-                      label={`Font of ${position}`}
-                      value={text.font}
-                      onChange={(font) => set({ font })}
-                    />
-                    <span>Size</span>
-                    <SecondsField
-                      label={`Size of ${position} (fraction of frame height)`}
-                      value={text.size}
-                      min={MIN_TEXT_SIZE}
-                      max={MAX_TEXT_SIZE}
-                      step={0.01}
-                      onCommit={(size) => set({ size })}
-                    />
-                    <input
-                      type="color"
-                      aria-label={`Color of ${position}`}
-                      value={text.color}
-                      onChange={(event) => set({ color: event.target.value })}
-                    />
-                    <label className="timeline-mute">
-                      <input
-                        type="checkbox"
-                        aria-label={`Bold ${position}`}
-                        checked={text.bold}
-                        onChange={(event) => set({ bold: event.target.checked })}
-                      />
-                      Bold
-                    </label>
-                    <label className="timeline-mute">
-                      <input
-                        type="checkbox"
-                        aria-label={`Italic ${position}`}
-                        checked={text.italic}
-                        onChange={(event) => set({ italic: event.target.checked })}
-                      />
-                      Italic
-                    </label>
-                  </div>
-                  {visualEditors && editingText && (
-                    <TextEditor
-                      timeline={timeline}
-                      text={text}
-                      position={position}
-                      onUpdate={(placement) => set(placement)}
-                      onClose={() => setEditingTextId(null)}
-                    />
-                  )}
-                    </>
-                  )}
+                  {!isCollapsed(text.id) && textBody(text, position)}
                 </li>
               )
             })}
