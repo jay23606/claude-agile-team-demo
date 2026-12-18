@@ -1,4 +1,6 @@
-import { audioTracksOf, shapeGroupsOf, textsOf, videoOverlaysOf } from './timeline'
+import { remappedDuration, sourceTimeAtOutput } from './remap'
+import type { RemapEffect } from './remap'
+import { audioTracksOf, isStillEntry, remapsForEntry, shapeGroupsOf, textsOf, videoOverlaysOf } from './timeline'
 import type { TimelineAction, TimelineState } from './timeline'
 import type { BlockKind, TrackBlock, TrackModel } from './trackLayout'
 import { SNAP_PIXELS } from './transport'
@@ -148,11 +150,11 @@ export function snappedStart(
 }
 
 /**
- * Dragging a block's edge (#1142, part 1 of 2). Part 1 covers the elements
- * whose length is one number, a duration: a still, a slate, an image
- * overlay, a text overlay and a shape group. A clip with a source (a video
- * entry, a video overlay, an audio track) trims In and Out instead, which
- * is part 2.
+ * Dragging a block's edge (#1142). Part 1 covers the elements whose length
+ * is one number, a duration: a still, a slate, an image overlay, a text
+ * overlay and a shape group. Part 2a adds a video entry, whose edges move
+ * its In and Out (`entryTrimForLength`). A video overlay and an audio track
+ * trim In and Out too, with their start, which is part 2b.
  */
 export type BlockEdge = 'start' | 'end'
 
@@ -161,6 +163,11 @@ const DURATION_KINDS: ReadonlySet<BlockKind> = new Set<BlockKind>(['image', 'sla
 
 export function hasDurationEdges(kind: BlockKind): boolean {
   return DURATION_KINDS.has(kind)
+}
+
+/** The block kinds with edges to drag: those with a duration, and a video entry (#1142, part 2a). */
+export function hasEdges(kind: BlockKind): boolean {
+  return DURATION_KINDS.has(kind) || kind === 'video'
 }
 
 /**
@@ -197,7 +204,9 @@ const toMillisecond = (seconds: number) => Math.round(seconds * 1000) / 1000
  *   the entries after it ripple when it is dropped. The moving end is what
  *   snaps.
  *
- * The length is never under MIN_EDGE_DURATION, and the start never goes
+ * The length is never under `shortest` (MIN_EDGE_DURATION, or for a video
+ * entry with pauses `edgeShortest`), nor over `longest` (a video entry's
+ * source bound, from `edgeLongest`), and the start never goes
  * before 0. When the moving edge comes within `reach` seconds of a target,
  * it lands exactly on that target, unrounded, unless that would break one
  * of those bounds. Otherwise the new times are rounded to the millisecond,
@@ -210,14 +219,16 @@ export function resizedBlock(
   delta: number,
   targets: readonly number[],
   reach: number,
+  longest = Infinity,
+  shortest = MIN_EDGE_DURATION,
 ): ResizedBlock {
   const { start, end } = block
   const sequence = isSequenceBlock(block.kind)
   // The time the moving edge is dragged to, and its bounds.
   const movesStart = edge === 'start' && !sequence
   const dragged = movesStart ? start + delta : sequence && edge === 'start' ? end - delta : end + delta
-  const lowest = movesStart ? 0 : start + MIN_EDGE_DURATION
-  const highest = movesStart ? end - MIN_EDGE_DURATION : Infinity
+  const lowest = movesStart ? 0 : start + shortest
+  const highest = movesStart ? end - shortest : start + Math.max(longest, shortest)
   const place = (time: number, snappedTo: number | null): ResizedBlock => {
     const [from, to] = movesStart ? [time, end] : [start, time]
     return { start: from, end: to, duration: snappedTo === null ? toMillisecond(to - from) : to - from, snappedTo }
@@ -265,8 +276,8 @@ export function edgeSnapTargets(model: TrackModel, id: string, playhead: number)
 export type BlockDrop =
   | { type: 'reorder'; id: string; to: number }
   | { type: 'retime'; id: string; kind: BlockKind; start: number }
-  /** An edge dragged (#1142, part 1): the element's new start and duration. */
-  | { type: 'resize'; id: string; kind: BlockKind; start: number; duration: number }
+  /** An edge dragged (#1142): the element's new start and duration, and which edge moved. */
+  | { type: 'resize'; id: string; kind: BlockKind; edge: BlockEdge; start: number; duration: number }
 
 /**
  * The one reducer action a drop dispatches: `entry-moved` for a reorder,
@@ -314,11 +325,12 @@ export function blockDropAction(state: TimelineState, drop: BlockDrop): Timeline
 }
 
 /**
- * The one action an edge drag dispatches (#1142, part 1): the start and
- * duration through the action the element's own fields use, and for a
- * still or a slate `still-duration-set`, whose entries after it then
- * ripple. Null for a kind whose edges trim a source (part 2), and for an
- * element that is gone.
+ * The one action an edge drag dispatches (#1142): the start and duration
+ * through the action the element's own fields use, and for a still or a
+ * slate `still-duration-set`, whose entries after it then ripple. A video
+ * entry (part 2a) is retrimmed with `entry-trimmed`, as its In and Out
+ * fields do, and the entries after it ripple too. Null for a video overlay
+ * and an audio track (part 2b), and for an element that is gone.
  */
 function resizeAction(state: TimelineState, drop: Extract<BlockDrop, { type: 'resize' }>): TimelineAction | null {
   const { start: offset, duration } = drop
@@ -344,9 +356,97 @@ function resizeAction(state: TimelineState, drop: Extract<BlockDrop, { type: 're
       const { x, y, width, height } = overlay
       return { type: 'video-overlay-updated', id: overlay.id, placement: { offset, duration, x, y, width, height } }
     }
-    case 'video':
+    case 'video': {
+      const trim = entryTrimForLength(state, drop.id, drop.edge, duration)
+      return trim === null ? null : { type: 'entry-trimmed', id: drop.id, ...trim }
+    }
     case 'video-overlay':
     case 'audio':
       return null
   }
+}
+
+/** The video entry `id`, or undefined when it is gone or is a still or a slate. */
+function videoEntryOf(state: TimelineState, id: string) {
+  const entry = state.entries.find((each) => each.id === id)
+  return entry === undefined || isStillEntry(entry) ? undefined : entry
+}
+
+/**
+ * The longest a block can be made by dragging its `edge` (#1142, part 2a),
+ * in output seconds. For a video entry, that is Out moved to the end of
+ * the source, or In moved back to its start. Infinity for every other kind,
+ * whose length has no source to run out of.
+ *
+ * Speed segments and pauses sit at seconds into the trimmed range, and keep
+ * those places when the entry is retrimmed (`remap.ts`). So what plays
+ * beyond the last of them plays at normal speed, and the remapped duration
+ * of the longest trimmed range is the longest output.
+ */
+export function edgeLongest(state: TimelineState, id: string, kind: BlockKind, edge: BlockEdge): number {
+  if (kind !== 'video') return Infinity
+  const entry = videoEntryOf(state, id)
+  if (entry === undefined) return Infinity
+  const trimmed = edge === 'end' ? entry.duration - entry.inPoint : entry.outPoint
+  return remappedDuration(trimmed, remapsForEntry(state, id))
+}
+
+/** The pauses' holds in `effects`: output that no trim removes, as a pause keeps its hold (`clampRemap`). */
+function pauseHolds(effects: readonly RemapEffect[]): number {
+  return effects.reduce((sum, effect) => (effect.kind === 'pause' ? sum + effect.hold : sum), 0)
+}
+
+/**
+ * The shortest a block can be made by dragging an edge (#1142, part 2a), in
+ * output seconds: MIN_EDGE_DURATION, and for a video entry its pauses' holds
+ * on top. A pause keeps its hold however short the range around it gets
+ * (`clampRemap` moves it to the range's end), so no trim plays for less.
+ * Never more than the block's length now, so a drag never lengthens it.
+ */
+export function edgeShortest(state: TimelineState, id: string, kind: BlockKind): number {
+  if (kind !== 'video') return MIN_EDGE_DURATION
+  const entry = videoEntryOf(state, id)
+  if (entry === undefined) return MIN_EDGE_DURATION
+  const effects = remapsForEntry(state, id)
+  const now = remappedDuration(entry.outPoint - entry.inPoint, effects)
+  return Math.min(pauseHolds(effects) + MIN_EDGE_DURATION, now)
+}
+
+/**
+ * The In and Out that make video entry `id` last `duration` output seconds
+ * with its `edge` dragged (#1142, part 2a). The end edge moves Out and keeps
+ * In. The start edge moves In and keeps Out. Null when `id` is not a video
+ * entry.
+ *
+ * Both edges solve for the same trimmed length, the one whose remapped
+ * duration is `duration`. The entry's speed segments and pauses keep their
+ * places in the trimmed range (`remap.ts`), so cutting either end removes
+ * output from the end of the remapped range. A longer length plays at
+ * normal speed past the last segment. A shorter one is where the output
+ * time `duration`, less the pauses' holds, falls in the source through the
+ * speed segments alone (`sourceTimeAtOutput`): a pause past the cut is not
+ * dropped but moved to the range's end, keeping its hold (`clampRemap`).
+ * In stays at 0 or later and Out at the source's length or earlier, which
+ * `edgeLongest` has already bounded `duration` to, as `edgeShortest` has
+ * bounded it below.
+ */
+export function entryTrimForLength(
+  state: TimelineState,
+  id: string,
+  edge: BlockEdge,
+  duration: number,
+): { inPoint: number; outPoint: number } | null {
+  const entry = videoEntryOf(state, id)
+  if (entry === undefined) return null
+  const effects = remapsForEntry(state, id)
+  const trimmed = entry.outPoint - entry.inPoint
+  const now = remappedDuration(trimmed, effects)
+  // A pause keeps its hold however short the range gets, so only the speed
+  // segments' output is cut: solve for the length without the holds.
+  const speeds = effects.filter((effect) => effect.kind !== 'pause')
+  const length =
+    duration >= now ? trimmed + (duration - now) : sourceTimeAtOutput(trimmed, speeds, Math.max(duration - pauseHolds(effects), 0))
+  return edge === 'end'
+    ? { inPoint: entry.inPoint, outPoint: Math.min(entry.inPoint + length, entry.duration) }
+    : { inPoint: Math.max(entry.outPoint - length, 0), outPoint: entry.outPoint }
 }
