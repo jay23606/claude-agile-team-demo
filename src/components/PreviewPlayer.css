@@ -222,6 +222,17 @@
   pointer-events: none;
 }
 
+/* The sequence's end fades (#1232): one black layer over the whole frame,
+   text (z-index 3) included, as the export draws its fade last. Its
+   opacity is set inline from the shared rule. */
+.preview-sequence-fade {
+  position: absolute;
+  inset: 0;
+  z-index: 4;
+  background: #000;
+  pointer-events: none;
+}
+
 /* A text overlay (#139): centred on its fractional position, above every
    video/still layer (transitions and zooms style those beneath it — an
    overlay annotates the output frame, it is not part of any clip). Only
