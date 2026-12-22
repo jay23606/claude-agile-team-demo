@@ -9,6 +9,7 @@ import { chooseEffect, chooseRowAction } from './timelineRowMenu'
 import { ADD_SHAPES, ADD_SLATE, ADD_TEXT, chooseFromAddMenu } from './timelineMenu'
 import { sineWav } from './sineWav'
 import { showTimelineList } from './timelineListTab'
+import { FRESH_PROFILE } from '../src/test/listLayout'
 
 /**
  * The Inspector panel (#1140, step 5 of the customer's #1135): the panel,
@@ -94,6 +95,7 @@ const SHAPES = 'shape group at position 1'
 async function setUpOtherKinds(page: Page, viewport = { width: 1280, height: 900 }) {
   await page.setViewportSize(viewport)
   await page.goto('./')
+  await showTimelineList(page)
   await page.getByTestId('clip-file-input').setInputFiles([
     { name: CLIP, mimeType: 'video/webm', buffer: await readFile(join('e2e', 'fixtures', CLIP)) },
     { name: 'tone.wav', mimeType: 'audio/wav', buffer: sineWav(4) },
@@ -121,8 +123,6 @@ async function expectInspectorFits(page: Page, label: string) {
     scrollWidth: element.scrollWidth,
     clientWidth: element.clientWidth,
   }))
-  // 1 px for a sub-pixel content edge, as `expectNoHorizontalScroll` allows.
-  expect(scrollWidth, `${label}: the Inspector scrolls sideways`).toBeLessThanOrEqual(clientWidth + 1)
   const outside = await section.evaluate((element) => {
     const box = element.getBoundingClientRect()
     return Array.from(
@@ -134,8 +134,83 @@ async function expectInspectorFits(page: Page, label: string) {
       .filter(({ rect }) => rect.width > 0 && (rect.left < box.left - 0.5 || rect.right > box.right + 0.5))
       .map(({ each, rect }) => `${each.getAttribute('aria-label') ?? each.className} ${rect.left}–${rect.right}`)
   })
+  // First, since it names what reaches past the edge.
   expect(outside, `${label}: outside the panel`).toEqual([])
+  // 1 px for a sub-pixel content edge, as `expectNoHorizontalScroll` allows.
+  expect(scrollWidth, `${label}: the Inspector scrolls sideways`).toBeLessThanOrEqual(clientWidth + 1)
 }
+
+/**
+ * The Inspector at its narrowest in an ordinary window (#1362): the default
+ * layout with the User Guide docked, as every *Show me in my project*
+ * walkthrough runs. It is 222 px wide inside at 1280×800, where a label, its
+ * number and its slider do not fit one line.
+ */
+test.describe('the Inspector beside the docked guide, in the default layout (#1362)', () => {
+  // The layout under test is the one a new user gets, not the specs' own.
+  test.use({ storageState: FRESH_PROFILE })
+
+  // 3.5rem is the narrowest a slider gets beside its number; under it, or
+  // with room to spare, it has its full 5rem.
+  for (const [viewport, beside, narrowest] of [
+    [{ width: 1280, height: 800 }, false, 56],
+    [{ width: 1440, height: 900 }, true, 56],
+    [{ width: 1920, height: 1080 }, true, 80],
+  ] as const) {
+    test(`at ${viewport.width}×${viewport.height} every kind's groups fit, each slider wide enough to drag`, async ({
+      page,
+    }, testInfo) => {
+      await setUpOtherKinds(page, viewport)
+      const clip = `${CLIP} at position 1`
+      for (const effect of ['Zoom', 'Speed segment', 'Pause', 'Volume change']) await chooseEffect(page, clip, effect)
+      for (const effect of ['Move', 'Volume change']) await chooseEffect(page, OVERLAY, effect)
+      await page.getByRole('button', { name: 'Help', exact: true }).click()
+      await page.getByRole('menuitem', { name: 'User Guide…' }).click()
+      await expect(page.getByRole('complementary', { name: 'User Guide' })).toBeVisible()
+
+      for (const position of [clip, AUDIO, OVERLAY, TEXT, SHAPES]) {
+        await chooseRowAction(page, position, 'Properties')
+        await expect(inspector(page).locator('.inspector-element')).toBeVisible()
+        // Every group opened, and what folds inside one.
+        const closed = inspector(page).locator('.timeline-disclosure[aria-expanded="false"]')
+        while ((await closed.count()) > 0) await closed.first().click()
+        const what = `${position} at ${viewport.width} px, guide docked`
+        await expectInspectorFits(page, what)
+
+        const sliders = await inspector(page).evaluate((element) =>
+          Array.from(element.querySelectorAll('.timeline-field')).map((field) => {
+            const number = field.querySelector('input[type="number"]')!.getBoundingClientRect()
+            const slider = field.querySelector('input[type="range"]')!
+            const box = slider.getBoundingClientRect()
+            return { name: slider.getAttribute('aria-label')!, width: box.width, below: box.top >= number.bottom }
+          }),
+        )
+        // Half a pixel for a sub-pixel edge.
+        expect(sliders.filter(({ width }) => width < narrowest - 0.5), `${what}: narrower than ${narrowest} px`).toEqual([])
+        // On the wider windows every slider stays beside its number.
+        if (beside) expect(sliders.filter(({ below }) => below), `${what}: under their number`).toEqual([])
+        // A label breaks only when its pair has nothing else left to give:
+        // "Volume change 1 at" does at 1280 in a wide system font, no other.
+        const broken = await inspector(page)
+          .locator('.timeline-labelled > span:first-child')
+          .evaluateAll((labels) =>
+            labels
+              .filter((label) => {
+                const range = document.createRange()
+                range.selectNodeContents(label)
+                return new Set(Array.from(range.getClientRects(), ({ top }) => Math.round(top))).size > 1
+              })
+              .map((label) => label.textContent),
+          )
+        expect(broken.filter((label) => beside || label !== 'Volume change 1 at'), `${what}: labels on two lines`).toEqual([])
+        if (position === clip || position === OVERLAY) {
+          expect(sliders.length, `${what}: sliders measured`).toBeGreaterThanOrEqual(6)
+          await page.screenshot({ path: testInfo.outputPath(`inspector-guide-${viewport.width}-${position === clip ? 'clip' : 'overlay'}.png`) })
+        }
+      }
+    })
+  }
+})
 
 test.describe('the Inspector (#1140)', () => {
   test('a click leaves it closed, a double-click on a block opens it, and so does Properties; with nothing selected it says so', async ({
