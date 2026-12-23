@@ -41,7 +41,7 @@ The selected element's settings, in a panel of their own. Select an element in t
 A **sequence element** (a video clip, still, color slate or gap):
 
 - **Timing**: In and Out, with **Trim…**, **Cut…** and **Split…**, on a video clip; *Shows for* on a still or slate, and a slate's color; *Lasts* on a [gap](timeline.md#gaps), which has no other group but **Transition**.
-- **Audio**: Volume, Mute and the fades, on a video clip.
+- **Audio**: Volume, Mute, [Clean up voice](audio.md#clean-up-voice) and the fades, on a video clip.
 - **Picture**: the [Picture ▸](timeline.md#picture) treatments (color, orientation, crop, background, spotlight and redaction), on a video clip or a still.
 - **Effects**: the element's zooms, speed segments, pauses, picture effects and volume changes, and the [+ Effect ▾](timeline.md#effect) menu to add one.
 - **Transition**: the transition into the next element, on every element but the last.
@@ -49,14 +49,14 @@ A **sequence element** (a video clip, still, color slate or gap):
 An **audio track**:
 
 - **Timing**: *Starts at*, In and Out, with **Trim…**, **Cut…** and **Split…**.
-- **Audio**: Volume, the fades and [Duck others](audio.md#duck-others).
+- **Audio**: Volume, [Clean up voice](audio.md#clean-up-voice), the fades and [Duck others](audio.md#duck-others).
 - **Effects**: its [volume changes](audio.md#volume-change), and **+ Effect ▾** to add one.
 
 A **video or image overlay**:
 
 - **Timing**: when it starts, and its In and Out on a video overlay or how long it shows on an image overlay.
 - **Placement**: its **Rect** fields, and **Adjust visually…**.
-- **Audio**: Volume, Mute and the fades, on a video overlay.
+- **Audio**: Volume, Mute, [Clean up voice](audio.md#clean-up-voice) and the fades, on a video overlay.
 - **Picture**: the overlay's Picture ▸ treatments, which add its [shape mask](editing-video.md#shape-mask), [border](editing-video.md#overlay-border) and [shadow](editing-video.md#overlay-shadow).
 - **Effects**: its zooms, [Moves](editing-video.md#overlay-move), speed segments, pauses, picture effects and volume changes, and **+ Effect ▾**.
 
@@ -81,7 +81,7 @@ A **shape group**:
 
 **What it does.** Shows how many are selected, as *2 elements*, and the settings they all have. Setting one gives every selected element that value, as one edit.
 
-- **Volume and mute**: Volume, and Mute when every one of them has a mute. An audio track has none, so with a track selected only Volume shows.
+- **Volume and mute**: Volume, and Mute when every one of them has a mute. An audio track has none, so with a track selected there is no Mute. [Clean up voice](audio.md#clean-up-voice) is here too. Its box shows a dash when only some of them have it on, and ticking it leaves the **Mains** of those that had it alone.
 - **Fades**: the sound's *Fade in* and *out*.
 
 These two show when every selected element has sound: video clips, audio tracks and video overlays, in any mix. A still, a slate, an image overlay, a text overlay or a shape group has no sound, so with one of those selected neither group shows.
