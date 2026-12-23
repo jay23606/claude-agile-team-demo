@@ -323,7 +323,8 @@ test("the preview plays a video entry's volume change at its level, on its ramp,
   await expect.poll(() => video.evaluate((element: HTMLVideoElement) => element.volume)).toBeCloseTo(0.125, 3)
 
   // Above 1: Volume 1 × Level 2 is a gain of 2. The element holds 1 and,
-  // where the preview routes (#692; not Firefox, #611), its boost the rest.
+  // where the preview routes it (#692; an entry not in Firefox, #1428), its
+  // boost the rest.
   await setField(page.getByRole('spinbutton', { name: `Volume of ${ENTRY} (0 to 4)`, exact: true }), '1')
   await setField(entryChangeField(page, 1, 'level'), '2')
   await seek.fill('1.5')
@@ -578,7 +579,8 @@ test("the preview plays a video overlay's volume change at its level, on its ram
   )
 
   // Above 1: Volume 1 × Level 2 is a gain of 2. The element holds 1 and,
-  // where the preview routes (#692; not Firefox, #611), its boost the rest.
+  // where the preview routes it, its boost the rest (#692). This clip has no
+  // sound, so Firefox does not (#1428).
   await setField(overlayChangeField(page, 1, 'level'), '2')
   await seek.fill('2.5')
   await page.getByRole('button', { name: 'Play preview' }).click()
