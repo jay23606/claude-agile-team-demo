@@ -6,7 +6,8 @@ import type { PluginRuntime } from '../lib/plugins'
 import { isPanelOpen, isPanelShowing } from '../lib/panelLayout'
 import { createPlayheadStore } from '../lib/playheadStore'
 import type { PlayheadStore } from '../lib/playheadStore'
-import type { Selection } from '../lib/selection'
+import { anchorOf } from '../lib/selection'
+import type { Selections } from '../lib/selection'
 import type { TimelineState } from '../lib/timeline'
 import { acknowledgedKey, currentStep, findTarget, findTargets, stepCount } from '../lib/walkthrough/engine'
 import type { CurrentStep, Walkthrough as WalkthroughSpec, WalkthroughWorld } from '../lib/walkthrough/engine'
@@ -32,7 +33,8 @@ export interface WalkthroughProps {
   walkthrough: WalkthroughSpec
   timeline: TimelineState
   library: WalkthroughWorld['library']
-  selection: Selection | null
+  /** Every selected element, the anchor last (`App`'s selection). */
+  selections: Selections
   panels: PanelArrangement
   /** End walkthrough, Close, and Escape in the bubble. */
   onEnd: () => void
@@ -158,7 +160,7 @@ export function Walkthrough({
   walkthrough,
   timeline,
   library,
-  selection,
+  selections,
   panels,
   onEnd,
   runtime = pluginRuntime,
@@ -177,6 +179,8 @@ export function Walkthrough({
   // bubble it took hold.
   const movedRef = useRef<MovedBubble | null>(null)
   const dragRef = useRef<{ pointerId: number; dx: number; dy: number } | null>(null)
+  // Whether the pointer is down on the bubble, which then stays where it is.
+  const pressedRef = useRef(false)
   // A plugin turned on or off is a change the steps read (#1306: the
   // opening waits for Sample media), so it re-renders the walkthrough.
   const pluginsVersion = useSyncExternalStore(runtime.subscribe, () => runtime.version)
@@ -190,7 +194,8 @@ export function Walkthrough({
     () => ({
       timeline,
       library,
-      selection,
+      selection: anchorOf(selections),
+      selections,
       panelOpen: (id) => isPanelOpen(panels, id),
       panelShowing: (id) => isPanelShowing(panels, id),
       present: (target) => findTarget(target) !== null,
@@ -203,7 +208,7 @@ export function Walkthrough({
     // live. It is a dependency so a plugin turned on or off makes a new
     // world, and what is memoized on the world reads it afresh.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [timeline, library, selection, panels, acknowledged, remembered, runtime, pluginsVersion, playheadTime],
+    [timeline, library, selections, panels, acknowledged, remembered, runtime, pluginsVersion, playheadTime],
   )
   // Read in render, not memoized on `world`: the page is part of what it reads.
   const current = currentStep(walkthrough, world)
@@ -291,6 +296,29 @@ export function Walkthrough({
     return () => window.clearTimeout(timer)
   }, [key])
 
+  // A bubble that is pressed holds still until the release (#1411). Pressing
+  // **Next** takes the focus off the field the step points at, which commits
+  // it, and what it commits can move the field: a new name of fewer lines in
+  // the Inspector's heading moves it up by one. The bubble would follow, and
+  // the release land beside the button, so the press would do nothing.
+  // Every press is read, so one whose release never came ends at the next.
+  useEffect(() => {
+    const press = (event: PointerEvent) => {
+      pressedRef.current = event.button === 0 && bubbleRef.current?.contains(event.target as Node) === true
+    }
+    const release = () => {
+      pressedRef.current = false
+    }
+    window.addEventListener('pointerdown', press, true)
+    window.addEventListener('pointerup', release, true)
+    window.addEventListener('pointercancel', release, true)
+    return () => {
+      window.removeEventListener('pointerdown', press, true)
+      window.removeEventListener('pointerup', release, true)
+      window.removeEventListener('pointercancel', release, true)
+    }
+  }, [])
+
   // Follow the control as panels resize and lists scroll: one read a frame
   // while the walkthrough runs, written straight to the two elements. Only
   // the part of the control its panel shows counts (#1309): the outline is
@@ -348,7 +376,7 @@ export function Walkthrough({
           bubble.style.top = `${within(moved.top, window.innerHeight - bubble.offsetHeight)}px`
           bubble.dataset.side = 'moved'
           arrow.hidden = true
-        } else {
+        } else if (!pressedRef.current) {
           const size = { width: bubble.offsetWidth, height: bubble.offsetHeight }
           const beside = shown === null ? null : placeBubble(shown, size, view, openMenus())
           // Nothing to sit beside, or no side with room, as when the step
