@@ -3,6 +3,7 @@ import {
   activeVideoOverlays,
   canvasSupportsColorFilter,
   createFrameComposer,
+  insideEnd,
   timelineHasBlurRedaction,
   timelineHasColorAdjustments,
 } from './exportVideo'
@@ -410,9 +411,15 @@ async function renderFrame(
         }
         continue
       }
+      // In a Pause at its end the overlay stands just inside its Out point,
+      // as the export does, so its redactions still cover that Pause (#1463).
+      const playback = videoOverlayPlaybackAt(overlay, sequenceTime)
       overlayReplays.push({
         overlay,
-        element: await cueVideo(overlay.url, videoOverlayPlaybackAt(overlay, sequenceTime).sourceTime),
+        element: await cueVideo(
+          overlay.url,
+          playback.holding ? insideEnd(playback.sourceTime, overlay) : playback.sourceTime,
+        ),
       })
     }
 

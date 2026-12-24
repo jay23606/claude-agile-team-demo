@@ -2364,8 +2364,12 @@ export function createFrameComposer(options: FrameComposerOptions): FrameCompose
           height: at.height * height,
         }
         // The overlay's own source clock, through its speed segments and
-        // pauses (#700) — the instant its replay element is driven to.
-        const layerTime = videoOverlayPlaybackAt(layer, sequenceTime).sourceTime
+        // pauses (#700) — the instant its replay element is driven to. In a
+        // Pause at its end that instant is the Out point, where its
+        // redactions, spotlights and picture effects have already closed, so
+        // the held clock stands just inside it, as a clip's does (#1463, #1457).
+        const playback = videoOverlayPlaybackAt(layer, sequenceTime)
+        const layerTime = playback.holding ? insideEnd(playback.sourceTime, layer) : playback.sourceTime
         // The overlay's own zoom (#699) magnifies its picture inside the
         // placed rectangle: the letterboxed picture box is mapped through
         // the zoom about the rectangle, and everything drawn against it —
@@ -3324,7 +3328,7 @@ export const LAST_INSTANT = 0.001
  * but never on the Out point itself, where the picture is the first one that
  * is trimmed away (#1457).
  */
-function insideEnd(sourceTime: number, { outPoint }: Pick<TimelineEntry, 'outPoint'>): number {
+export function insideEnd(sourceTime: number, { outPoint }: Pick<TimelineEntry, 'outPoint'>): number {
   return Math.min(sourceTime, outPoint - LAST_INSTANT)
 }
 

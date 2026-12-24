@@ -4129,6 +4129,27 @@ describe('a tick past the end draws the last moment before it (#1457)', () => {
     expect(stoodAt[stoodAt.length - 1]).toBeCloseTo(0.999, 6)
   })
 
+  it('a video overlay held on its own end keeps its redaction for the whole pause', async () => {
+    // An overlay over the whole frame, trimmed to its first second, with a
+    // half-second Pause at its end. Its redaction lasts to its Out point, so
+    // a Pause that held the Out point itself would show what it hides.
+    const overlay = {
+      id: 'o', clipId: 'take', name: 'take.webm', url: 'blob:take', duration: 6, inPoint: 0, outPoint: 1,
+      offset: 0, x: 0, y: 0, width: 1, height: 1, volume: 1, muted: true,
+      redactions: redactedFor(1),
+      remaps: [{ id: 'p', kind: 'pause', at: 1, hold: 0.5 }],
+    }
+    const timeline = {
+      ...sequence([{ ...still('base', 2), redactions: undefined }]),
+      videoOverlays: [overlay],
+    } as unknown as TimelineState
+    const frames = await framesAt(timeline, [500, 1000, 1300, 1450, 1800])
+    // Only the overlay's own window (0 to 1.5 s of output) is judged here.
+    const inWindow = frames.filter(({ time }) => time < 1.5)
+    expect(inWindow.some(({ time }) => time >= 1)).toBe(true)
+    expect(inWindow.map(covered)).toEqual(inWindow.map(() => true))
+  })
+
   it('a range that starts inside that pause opens covered, on the last picture before the end', async () => {
     const paused = { ...sequence([clip('a', 1)]), remaps: [{ id: 'p', entryId: 'a', kind: 'pause', at: 1, hold: 1 }] }
     const frames = await framesAt(paused as unknown as TimelineState, [100, 300, 500], { start: 1.4, end: 1.8 })
